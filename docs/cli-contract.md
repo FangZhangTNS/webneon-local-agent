@@ -13,7 +13,7 @@ $account = Read-Host 'Verified account ID'
 if ([string]::IsNullOrWhiteSpace($account)) { throw 'Select an account first' }
 $scope = @('--preset','review','--account',$account)
 wla --contract v1 --non-interactive doctor --ready @scope
-wla --contract v1 --non-interactive run --dry-run @scope --budget 20m -- 'Summarize README.md'
+wla --contract v1 --non-interactive run --dry-run --async @scope --budget 20m -- 'Summarize README.md'
 $key = [guid]::NewGuid().ToString()
 $key
 wla --contract v1 --non-interactive run @scope --budget 20m --async --request-id $key 'Summarize README.md'
@@ -38,7 +38,7 @@ For `run --preset shell`, `data.localShellDetected` in a preview describes the C
 
 The default SSH bootstrap retains its bridge manual, skill index, plugins and MCP information. The `ask`, `review` and `edit` presets keep their isolated tool sets. With `--with-agents` they load rules only, without enabling the shell bootstrap. Explicit `--clean` and `--no-bootstrap` conflict with `--with-agents`. `run --dry-run` reports the chosen policy in `context.agentsMd`; `context.bootstrap` describes the usual runtime preamble. Preview reads applicable local files to estimate size and does not print their bodies.
 
-Normal GUI sessions use their original defaults. A continuing web conversation can retain previously sent rules. Use a fresh preset task or `chat --new` to change modes. `jobs resume` inherits the original selection. A changed selection conflicts with the same request ID. Pair the CLI and service from one package: older services without `agentRulesOption` are rejected before submission.
+New standard GUI chats load local rules by default. A continuing web conversation can retain previously sent rules. Use a fresh preset task or `chat --new` to change modes. `jobs resume` inherits the original selection. A changed selection conflicts with the same request ID. Pair the CLI and service from one package: older services without `agentRulesOption` are rejected before submission.
 
 ## Context preview and skill budget
 

@@ -318,7 +318,7 @@ func newFlagSet(name string) *flag.FlagSet {
 }
 
 var subcmdUsage = map[string]string{
-	"run":               "wla run [flags] <prompt>\n\nRun a headless WebNeon SSH-Bridge (or --provider) turn. Use --ephemeral for one-shot tasks (auto-closes tab & archives session);\nuse --async with `wla jobs wait/logs` for long tasks, --read-only for session-scoped read-only review, and --pack/--attach-tree to preload context.",
+	"run":               "wla run [flags] <prompt>\n\nDelegate a WebNeon task. Presets use temporary sessions. Job receipts can survive restart even when reply bodies are omitted.\nUse --async with `wla jobs wait` for long tasks, --preset review for file inspection, and --pack/--attach-tree to preload context.",
 	"chat":              "wla chat [flags] [prompt]\n\nManage 1v1 persistent conversations (aliases: ask). Pass --ephemeral for one-shot tasks (auto-closes tab & archives);\nfor named multi-turn sessions, run `wla sessions archive <actor>` or `wla sessions close <actor>` when done.",
 	"sessions archive":  "wla sessions archive [--project ID] [--reason TEXT] <actor>\n\nClose the session's Chrome worker tab and move the conversation into SQLite archives.",
 	"sessions close":    "wla sessions close [--project ID] <actor> | --idle N | --all\n\nClose idle Chrome worker tab(s) while preserving SQLite conversation history for instant resume.",

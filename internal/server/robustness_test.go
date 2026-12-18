@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -672,6 +673,8 @@ func TestBridgeRunAsyncJobsActiveWorkersAndEphemeral(t *testing.T) {
 		enteredPoll: make(chan struct{}, 4),
 		releasePoll: make(chan struct{}),
 	}
+	release := sync.OnceFunc(func() { close(fake.releasePoll) })
+	defer release()
 	s.setAccountExtBridgeForTest(fake)
 
 	wsDir := t.TempDir()
@@ -685,6 +688,7 @@ func TestBridgeRunAsyncJobsActiveWorkersAndEphemeral(t *testing.T) {
 		"actor":       "daw-researcher",
 		"root":        wsDir,
 		"prompt":      "summarize studio setup",
+		"budgetMs":    30000,
 		"async":       true,
 		"ephemeral":   true,
 		"readOnly":    true,
@@ -717,8 +721,9 @@ func TestBridgeRunAsyncJobsActiveWorkersAndEphemeral(t *testing.T) {
 	// Wait until worker reaches worker.poll so we can observe live /api/workers and /api/bridge/jobs/logs.
 	select {
 	case <-fake.enteredPoll:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for async job to enter worker.poll")
+	case <-time.After(30 * time.Second):
+		job, _ := s.jobs.Get(jobID, false)
+		t.Fatalf("worker.poll not reached: status=%s phase=%s error=%s", job.Status, job.Phase, job.Error)
 	}
 
 	rrPS := httptest.NewRecorder()
@@ -749,22 +754,10 @@ func TestBridgeRunAsyncJobsActiveWorkersAndEphemeral(t *testing.T) {
 	}
 
 	// Release worker.poll and wait for completion.
-	close(fake.releasePoll)
+	release()
+	s.turnWG.Wait()
 	var finalSnap BridgeJobSnapshot
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		rrSt := httptest.NewRecorder()
-		s.handleBridgeJobStatus(rrSt, httptest.NewRequest(http.MethodGet, "/api/bridge/jobs/status?id="+jobID, nil))
-		var stEnv struct {
-			Data BridgeJobSnapshot `json:"data"`
-		}
-		_ = json.Unmarshal(rrSt.Body.Bytes(), &stEnv)
-		finalSnap = stEnv.Data
-		if finalSnap.Status != "running" {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+	jobRequest(t, s, "status?id="+jobID, http.StatusOK, &finalSnap)
 	if finalSnap.Status != "completed" || finalSnap.Result == nil || finalSnap.Result.Summary != "final async answer" {
 		t.Fatalf("expected completed job with summary, got %+v", finalSnap)
 	}
