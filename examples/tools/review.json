@@ -1,0 +1,4 @@
+[
+  {"op":"read","path":"README.md","startLine":1,"endLine":3},
+  {"op":"search","pattern":"Usage","path":".","contextLines":1,"limit":3}
+]

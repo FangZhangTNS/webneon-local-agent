@@ -1,0 +1,20 @@
+{
+  "name": "webneon-local-agent-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test ../extension/*.test.mjs"
+  },
+  "dependencies": {
+    "@types/katex": "^0.16.8",
+    "katex": "^0.19.1",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

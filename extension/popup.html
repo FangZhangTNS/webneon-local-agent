@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WebNeon Bridge</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 296px;
+      background: #11141a;
+      color: #e6ecf5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 10px 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .ver {
+      padding: 2px 6px;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #93c5fd;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 6px 0;
+      color: #a9b4c6;
+    }
+    .row > :first-child { flex-shrink: 0; }
+    .val {
+      color: #f3f6fb;
+      font-family: Consolas, monospace;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .ok { color: #4ade80; }
+    .warn { color: #fbbf24; }
+    .bad { color: #f87171; }
+    .hint {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      background: rgba(248, 113, 113, 0.1);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #fecaca;
+    }
+    .hint.info {
+      border-color: rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.08);
+      color: #fde68a;
+    }
+    .hint:empty {
+      display: none;
+    }
+    button {
+      margin-top: 12px;
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      background: #1e293b;
+      color: #f8fafc;
+      cursor: pointer;
+    }
+    button:hover { background: #334155; }
+    button:disabled { opacity: 0.65; cursor: default; }
+    .advanced {
+      margin-top: 10px;
+      border-top: 1px solid #1e293b;
+      padding-top: 8px;
+    }
+    .advanced summary {
+      cursor: pointer;
+      color: #94a3b8;
+      font-size: 12px;
+      user-select: none;
+    }
+    .advanced summary:hover {
+      color: #cbd5e1;
+    }
+    .token-box {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .token-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      background: #0b0e14;
+      color: #f3f6fb;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+    .token-input:focus {
+      outline: none;
+      border-color: #60a5fa;
+    }
+    .token-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .token-actions button {
+      width: auto;
+      flex: 1 0 auto;
+      margin-top: 0;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .field-label {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .token-status {
+      font-size: 11px;
+      color: #94a3b8;
+      min-height: 14px;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>WebNeon</h1>
+    <span id="version" class="ver">v-</span>
+  </div>
+  <div class="row"><span data-i18n="status">Status</span><span id="wsState" class="val" data-i18n="checking">Checking...</span></div>
+  <div class="row"><span data-i18n="profile">Profile</span><span id="profileId" class="val" data-i18n="defaultProfile">default</span></div>
+  <div class="row"><span data-i18n="port">Local Port</span><span id="port" class="val">17325</span></div>
+  <div class="row"><span data-i18n="windows">Worker Window</span><span id="workerWin" class="val" data-i18n="none">None</span></div>
+  <div class="row"><span data-i18n="slots">Active Slots</span><span id="slots" class="val">0</span></div>
+  <div class="row"><span data-i18n="contracts">DOM Contracts</span><span id="contractStatus" class="val" data-i18n="pending">Pending</span></div>
+  <div id="err" class="hint"></div>
+  <button id="reconnectBtn" data-i18n="reconnect">Reconnect</button>
+  <details id="advancedSection" class="advanced">
+    <summary data-i18n="advanced">Advanced: Port, Bridge Token &amp; Profile</summary>
+    <div class="token-box">
+      <label class="field-label" for="wsPortInput" data-i18n="portLabel">WebSocket Port (default 17325)</label>
+      <input
+        id="wsPortInput"
+        class="token-input"
+        type="number"
+        min="1024"
+        max="65535"
+        step="1"
+        placeholder="17325"
+      />
+      <div class="token-actions">
+        <button id="savePortBtn" type="button" data-i18n="savePort">Save Port &amp; Reconnect</button>
+        <button id="resetPortBtn" type="button" data-i18n="resetPort">Reset Default</button>
+      </div>
+      <div id="portStatus" class="token-status"></div>
+
+      <label class="field-label" for="extTokenInput" data-i18n="tokenLabel">Bridge Token (optional)</label>
+      <input
+        id="extTokenInput"
+        class="token-input"
+        type="password"
+        autocomplete="off"
+        data-i18n="tokenPlaceholder"
+        placeholder="Match WLA_EXT_TOKEN (blank = no auth)"
+      />
+      <div class="token-actions">
+        <button id="saveTokenBtn" type="button" data-i18n="saveToken">Save &amp; Reconnect</button>
+        <button id="clearTokenBtn" type="button" data-i18n="clearToken">Clear</button>
+      </div>
+      <div id="tokenStatus" class="token-status"></div>
+
+      <label class="field-label" for="profileIdInput" data-i18n="profileLabel">Profile ID (optional, for isolated Chrome profiles)</label>
+      <input
+        id="profileIdInput"
+        class="token-input"
+        type="text"
+        autocomplete="off"
+        data-i18n="profilePlaceholder"
+        placeholder="Blank for default (e.g. pro-1, pro-2)"
+      />
+      <div class="token-actions">
+        <button id="saveProfileBtn" type="button" data-i18n="saveProfile">Save Profile &amp; Reconnect</button>
+        <button id="resetProfileBtn" type="button" data-i18n="resetProfile">Reset</button>
+      </div>
+      <div id="profileStatus" class="token-status"></div>
+    </div>
+  </details>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+[
+  {
+    "name": "ask-text",
+    "args": ["ask", "hello", "--project", "demo", "--actor", "reader", "--cwd", "."],
+    "replies": [{"data": {"projects": []}}, {"data": {"assistantMessage": {"content": "hello from fixture"}}}],
+    "expected": {
+      "exit": 0, "stdout": "hello from fixture\n", "stderr": "",
+      "requests": [{"method":"GET", "path":"/api/projects"}, {"method": "POST", "path": "/api/direct/send", "body": {
+        "room": "demo", "actor": "reader", "message": "hello", "cwd": "$CWD", "callerCwd": "$CWD", "wait": true, "withAgents": false
+      }}]
+    }
+  },
+  {
+    "name": "run-sync-json",
+    "args": ["run", "--read-only", "--restrict-root", "--ephemeral", "review", "--json"],
+    "json": true,
+    "replies": [{"data": {"summary": "reviewed", "opsExecuted": 0}}],
+    "expected": {
+      "exit": 0, "stdout": {"opsExecuted": 0, "summary": "reviewed"}, "stderr": "",
+      "requests": [{"method": "POST", "path": "/api/bridge/run", "body": {
+        "accountId": "", "actor": "web-gemini", "allowConcurrent": false, "async": false, "attachments": [],
+        "withAgents": false, "clean": false, "deadlineUnixMs": 0, "ephemeral": true, "idleTimeoutSec": 0, "maxTurns": 0,
+        "mode": "ssh", "model": "", "outReport": "", "probeLanes": 0, "prompt": "review", "provider": "",
+        "readOnly": true, "requestId": "", "restrictRoot": true, "room": "default", "root": "$CWD",
+        "slot": "", "steer": false, "stepTimeoutSec": 0, "transcodeAudio": "", "waitSlotSec": 0
+      }}]
+    }
+  },
+  {
+    "name": "probe-async-json",
+    "args": ["--json", "run", "--async", "--ephemeral", "--clean", "--mode", "sandbox", "--read-only", "--restrict-root",
+             "--account", "acct-test", "--root", "$CWD", "--slot", "request-42", "--request-id", "request-42",
+             "--deadline-unix-ms", "4102444800000", "--max-turns", "3", "--transcode-audio", "none", "--stdin",
+             "--allow-concurrent", "--probe-lanes", "2", "--file", "input file.md"],
+    "stdin": "inspect input\n",
+    "json": true,
+    "replies": [{"data": {"id": "job-42", "requestId": "request-42", "status": "running", "slot": "request-42"}}],
+    "expected": {
+      "exit": 0, "stdout": {"id": "job-42", "requestId": "request-42", "slot": "request-42", "status": "running"}, "stderr": "",
+      "requests": [{"method": "POST", "path": "/api/bridge/run", "body": {
+        "accountId": "acct-test", "actor": "web-gemini", "allowConcurrent": true, "async": true,
+        "attachments": ["$CWD\\input file.md"], "withAgents": false, "clean": true, "deadlineUnixMs": 4102444800000, "ephemeral": true,
+        "idleTimeoutSec": 0, "maxTurns": 3, "mode": "sandbox", "model": "", "outReport": "", "probeLanes": 2,
+        "prompt": "inspect input", "provider": "", "readOnly": true, "requestId": "request-42", "restrictRoot": true,
+        "room": "default", "root": "$CWD", "slot": "request-42", "steer": false, "stepTimeoutSec": 0,
+        "transcodeAudio": "none", "waitSlotSec": 0
+      }}]
+    }
+  },
+  {
+    "name": "run-http-error",
+    "args": ["--json", "run", "--async", "--request-id", "request-43", "review"],
+    "json": true,
+    "replies": [{"status": 409, "error": {"code": "ACCOUNT_BUSY", "message": "slot occupied"},
+                 "data": {"requestId": "request-43", "stage": "ADMIT", "mayHaveSubmitted": false}}],
+    "expected": {
+      "exit": 1, "stderr": "",
+      "stdout": {"data": {"requestId": "request-43", "stage": "ADMIT", "mayHaveSubmitted": false},
+                 "error": "HTTP 409 ACCOUNT_BUSY: slot occupied", "ok": false},
+      "requests": [{"method": "POST", "path": "/api/bridge/run", "body": {
+        "accountId": "", "actor": "web-gemini", "allowConcurrent": false, "async": true, "attachments": [],
+        "withAgents": false, "clean": false, "deadlineUnixMs": 0, "ephemeral": false, "idleTimeoutSec": 0, "maxTurns": 0,
+        "mode": "ssh", "model": "", "outReport": "", "probeLanes": 0, "prompt": "review", "provider": "",
+        "readOnly": false, "requestId": "request-43", "restrictRoot": false, "room": "default", "root": "$CWD",
+        "slot": "", "steer": false, "stepTimeoutSec": 0, "transcodeAudio": "", "waitSlotSec": 0
+      }}]
+    }
+  },
+  {
+    "name": "jobs-status-full",
+    "args": ["--json", "jobs", "status", "--full", "job-42"],
+    "json": true,
+    "replies": [{"data": {"id": "job-42", "requestId": "request-42", "slot": "request-42", "status": "running", "turn": 1,
+                          "accountId": "acct-test", "deadlineUnixMs": 4102444800000, "phase": "observe"}}],
+    "expected": {
+      "exit": 0, "stderr": "",
+      "stdout": {
+        "queueMs": 0, "id": "job-42", "requestId": "request-42", "deadlineUnixMs": 4102444800000,
+        "status": "running", "room": "", "actor": "", "slot": "request-42", "accountId": "acct-test",
+        "turn": 1, "phase": "observe", "opsExecuted": 0, "retryable": false, "mayHaveSubmitted": false,
+        "logCount": 0, "startedAt": "", "updatedAt": "", "elapsedMs": 0
+      },
+      "requests": [{"method": "GET", "path": "/api/bridge/jobs/status?full=1&id=job-42"}]
+    }
+  },
+  {
+    "name": "jobs-wait-failure",
+    "args": ["jobs", "wait", "--logs", "job-42", "--json"],
+    "json": true,
+    "replies": [
+      {"data": {"nextSeq": 1, "logs": [{"seq": 1, "stream": "phase", "message": "observing"}]}},
+      {"data": {"id": "job-42", "status": "failed", "error": "fixture timeout", "errorCode": "DEADLINE_EXCEEDED"}}
+    ],
+    "expected": {
+      "exit": 1, "stderr": "[phase] #1 observing\n",
+      "stdout": {"data": {
+        "queueMs": 0, "id": "job-42", "status": "failed", "room": "", "actor": "", "slot": "", "turn": 0,
+        "opsExecuted": 0, "errorCode": "DEADLINE_EXCEEDED", "error": "fixture timeout", "retryable": false,
+        "mayHaveSubmitted": false, "logCount": 0, "startedAt": "", "updatedAt": "", "elapsedMs": 0
+      }, "error": "fixture timeout", "ok": false},
+      "requests": [
+        {"method": "GET", "path": "/api/bridge/jobs/logs?id=job-42&since=0"},
+        {"method": "GET", "path": "/api/bridge/jobs/status?id=job-42"}
+      ]
+    }
+  },
+  {
+    "name": "jobs-logs-follow",
+    "args": ["--json", "jobs", "logs", "--follow", "--poll", "200", "--since", "2", "job-42"],
+    "replies": [
+      {"data": {"status": "running", "nextSeq": 4, "logs": [
+        {"seq": 3, "stream": "phase", "timestamp": "12:00", "message": "observing"},
+        {"seq": 4, "stream": "stdout", "timestamp": "12:00", "message": "poll diag ignored"}
+      ]}},
+      {"data": {"status": "completed", "nextSeq": 5, "logs": [
+        {"seq": 5, "stream": "phase", "timestamp": "12:01", "message": "complete"}
+      ]}}
+    ],
+    "expected": {
+      "exit": 0, "stdout": "#3    [phase] 12:00  observing\n#5    [phase] 12:01  complete\n", "stderr": "",
+      "requests": [
+        {"method": "GET", "path": "/api/bridge/jobs/logs?id=job-42&since=2"},
+        {"method": "GET", "path": "/api/bridge/jobs/logs?id=job-42&since=4"}
+      ]
+    }
+  },
+  {
+    "name": "invalid-step",
+    "args": ["--json", "jobs", "step", "job-42", "bad"],
+    "json": true,
+    "replies": [],
+    "expected": {
+      "exit": 1, "stderr": "", "requests": [],
+      "stdout": {"error": "step-index must be a non-negative integer or start-end range (e.g. 20 or 19-27)", "ok": false}
+    }
+  }
+]
