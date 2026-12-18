@@ -430,7 +430,7 @@ func TestFormatUTF8SafeAndValidJSON(t *testing.T) {
 
 func TestBuildPromptModesAndSteer(t *testing.T) {
 	sshPrompt := BuildPrompt("inspect repo", false)
-	for _, want := range []string{"# WebLLM SSH-Bridge", "@@SH", "@@END", "@@SKILL", "@@UPLOAD", "@@DOWNLOAD", "@@DONE", "inspect repo"} {
+	for _, want := range []string{"# WebNeon SSH-Bridge", "@@SH", "@@END", "@@SKILL", "@@UPLOAD", "@@DOWNLOAD", "@@DONE", "inspect repo"} {
 		if !strings.Contains(sshPrompt, want) {
 			t.Fatalf("BuildPrompt missing %q:\n%s", want, sshPrompt)
 		}

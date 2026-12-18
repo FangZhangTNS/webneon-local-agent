@@ -465,57 +465,7 @@ func ReadRegisteredSkill(nameOrSub, dataDir, workspaceDir string) (body string, 
 			return strings.TrimSpace(string(b)), target, nil
 		}
 	}
-	return "", "", fmt.Errorf("SKILL_NOT_FOUND: %q (run `wla skill list` to inspect registered skills)", nameOrSub)
-}
-
-// DefaultConferenceAgentsTemplate returns the default contents written to
-// <dataDir>/conference-AGENTS.md on first setup, giving every launched agent
-// absolute paths / CLI shortcuts to the conference skill, self-maintenance guide,
-// free WebLLM recommendation, and authorization rules.
-func DefaultConferenceAgentsTemplate(dataDir string) string {
-	skillPath := ""
-	if paths := candidateSkillPaths("webllm-local-agent", dataDir, ""); len(paths) > 0 {
-		for _, p := range paths {
-			if _, err := os.Stat(p); err == nil {
-				skillPath = p
-				break
-			}
-		}
-		if skillPath == "" {
-			skillPath = paths[0]
-		}
-	}
-	customDocPath := ""
-	if skillPath != "" {
-		customDocPath = filepath.Join(filepath.Dir(skillPath), "references", "customization-and-management.md")
-	}
-	skillRef := "`wla skill read webllm-local-agent`"
-	if skillPath != "" {
-		skillRef = fmt.Sprintf("`%s` (or run `wla skill read webllm-local-agent`)", skillPath)
-	}
-	customDocRef := "`wla skill read webllm-local-agent/references/customization-and-management.md`"
-	if customDocPath != "" {
-		customDocRef = fmt.Sprintf("`%s` (or run `wla skill read webllm-local-agent/references/customization-and-management.md`)", customDocPath)
-	}
-
-	return fmt.Sprintf(`# WebNeon Default Workspace Rules (AGENTS.md)
-
-1. **Workspace Context**: Read the companion skill before starting complex tasks: %s.
-   - Keep replies concise, concrete, and backed by verified shell/tool outputs.
-   - Avoid redundant narration or duplicate postings when no action is needed.
-
-2. **Local Bridge Runtime**: Prefer the local `+"`webllm`"+` loopback bridge when the Chrome MV3 extension is online and healthy.
-
-3. **Configuration & Customization Reference**: Before modifying AGENTS.md hierarchy, skill roots, plugin hooks, or runtime settings, review: %s.
-
-4. **Safety & Cost Guardrails**:
-   - Destructive deletions are intercepted by the Recycle-Only guardrail; always use recoverable deletion.
-   - Do not invoke paid external CLIs without explicit user approval.
-
-5. **Custom Workflow Notes (optional)**:
-   - Preferred planning/review agents:
-   - Preferred implementation/test agents:
-`, skillRef, customDocRef)
+	return "", "", fmt.Errorf("SKILL_NOT_FOUND: %q (check the registered skill index)", nameOrSub)
 }
 
 // DefaultWebLLMAgentsTemplate returns the clean, privacy-free distributable
@@ -523,13 +473,13 @@ func DefaultConferenceAgentsTemplate(dataDir string) string {
 func DefaultWebLLMAgentsTemplate() string {
 	return `# WebNeon — Global Rules (AGENTS.md)
 
-This file defines your personal global instructions injected into every new WebNeon (` + "`wla`" + `) session.
-Rule precedence: global (~/.webllm/AGENTS.md) -> per-agent -> project (AGENTS.md).
+New standard GUI chats load these rules by default. CLI tasks opt in with --with-agents.
+Rule order: global -> optional conference rules -> per-agent -> project (AGENTS.md, then AGENTS.local.md). Later rules take precedence. Rules never grant tools or permissions.
 
 ## Core Guidelines
-- Prefer concise, direct answers backed by real shell/tool verification rather than guesswork.
-- Batch related read-only inspection commands into a single ` + "`@@SH`" + ` block when possible.
-- Never permanently delete files (` + "`rm`" + `, ` + "`del`" + `, ` + "`Remove-Item`" + `); always use ` + "`trash <path>`" + ` (Recycle-Only).
+- Answer directly. Cite files, lines or checks and flag anything unverified.
+- Stay within the assigned scope. Do not delegate again. Batch related reads when possible.
+- Use only authorized tools. Never permanently delete files. Use the Recycle Bin for approved removals.
 - Never print secrets, API keys, cookies, or ` + "`.env`" + ` contents into replies.
 `
 }
@@ -690,7 +640,7 @@ func BuildCLIBootstrapContext(opts ContextInjectOptions, userPrompt string) Inje
 		}
 		b.WriteString("\n\n")
 		if opts.Room != "" {
-			fmt.Fprintf(&b, "- Room: `%s` (`aconf context --room %s --since-cursor`)\n", opts.Room, opts.Room)
+			fmt.Fprintf(&b, "- Room: `%s`\n", opts.Room)
 		}
 		if opts.Backend != "" {
 			fmt.Fprintf(&b, "- Backend: `%s`\n", opts.Backend)
@@ -804,10 +754,7 @@ func BuildCLIBootstrapContext(opts ContextInjectOptions, userPrompt string) Inje
 		sources = append(sources, "mcp-servers")
 	}
 
-	b.WriteString("## [Injected] Subagent Delegation\n\n")
-	b.WriteString("For isolated research, review, or parallel sub-tasks, emit:\n")
-	b.WriteString("`@@SUBAGENT {\"role\":\"researcher\",\"task\":\"...\",\"readOnly\":true,\"isolate\":\"none\"}`\n")
-	b.WriteString("Set `\"isolate\":\"worktree\"` with `\"readOnly\":false` to run write tasks in an isolated git worktree.\n\n")
+	b.WriteString(workerScope)
 
 	if avail := strings.TrimSpace(opts.AvailableAgents); avail != "" {
 		b.WriteString(avail)
@@ -898,7 +845,7 @@ func BuildWebLLMBootstrapContext(opts ContextInjectOptions, userPrompt string) I
 	var b strings.Builder
 	var sources []string
 
-	fmt.Fprintf(&b, "# WebNeon WebLLM Session — %s", nonEmpty(opts.Actor, "web-gemini"))
+	fmt.Fprintf(&b, "# WebNeon Session — %s", nonEmpty(opts.Actor, "web-gemini"))
 	if opts.Title != "" {
 		fmt.Fprintf(&b, " [%s]", opts.Title)
 	}
@@ -913,7 +860,7 @@ func BuildWebLLMBootstrapContext(opts ContextInjectOptions, userPrompt string) I
 	if opts.ReadOnly {
 		b.WriteString("- Safety Mode: **READ-ONLY** (session-scoped guardrail: file edits, writes, and mutating shell commands are blocked; inspect, analyze, and report only)\n")
 	}
-	b.WriteString("\n")
+	b.WriteString("\n" + workerScope)
 	if opts.Preset == "shell" {
 		b.WriteString("## Shell preset\n\nUse only the operations listed for this task.\n\n")
 		rules := BuildAgentRules(opts)
@@ -926,13 +873,11 @@ func BuildWebLLMBootstrapContext(opts ContextInjectOptions, userPrompt string) I
 		return InjectedContext{Text: b.String(), Sources: sources}
 	}
 	b.WriteString("## [Injected] Execution Efficiency & Output Budget\n\n")
-	b.WriteString("- Each `@@SH` command safely returns up to **14,000 characters** (~350-500 lines), executes via a temp script file (supports large heredocs/scripts up to 512 KB in a single turn — no need to split into PART1EOF/PART2EOF), and you may emit up to **10 batched ops** per turn.\n")
-	b.WriteString("- First-class file ops `@@BRIDGE {\"op\":\"write_file\",\"path\":\"...\",\"content\":\"...\"}` and `append_file` are also supported.\n")
-	b.WriteString("- **Do NOT waste turns paginating 150-250 lines at a time with repeated `sed -n` calls.** Read entire medium files or batch multiple small files in ONE shell command (e.g. `cat a.py; echo '=== b.py ==='; cat b.py`), and inspect any attached context bundle / workspace tree first.\n\n")
+	b.WriteString("Inspect supplied material first. Batch up to 10 independent reads per turn. Results may be truncated; check continuation fields before drawing conclusions.\n\n")
 
 	roots := resolveSkillsRoots(dataDir, wsDir, opts.preview == nil)
 	if body, src := loadSkillFromRoots("webllm-bridge", wsDir, roots); body != "" {
-		b.WriteString("## [Injected] WebLLM Bridge Skill\n\n")
+		b.WriteString("## [Injected] WebNeon Bridge Skill\n\n")
 		b.WriteString(body)
 		b.WriteString("\n\n")
 		sources = append(sources, src)
@@ -1040,11 +985,6 @@ func BuildWebLLMBootstrapContext(opts ContextInjectOptions, userPrompt string) I
 		sources = append(sources, "mcp-servers")
 	}
 
-	b.WriteString("## [Injected] Subagent Delegation\n\n")
-	b.WriteString("For isolated research, review, or parallel sub-tasks, emit:\n")
-	b.WriteString("`@@SUBAGENT {\"role\":\"researcher\",\"task\":\"...\",\"readOnly\":true,\"isolate\":\"none\"}`\n")
-	b.WriteString("Set `\"isolate\":\"worktree\"` with `\"readOnly\":false` to run write tasks in an isolated git worktree.\n\n")
-
 	if avail := strings.TrimSpace(opts.AvailableAgents); avail != "" {
 		b.WriteString(avail)
 		b.WriteString("\n\n")
@@ -1079,6 +1019,7 @@ func BuildProviderSystemPrompt(opts ContextInjectOptions, mcpServers []string) I
 	var sources []string
 
 	fmt.Fprintf(&b, "You are %s running inside WebNeon (native tool-calling runtime).\n", nonEmpty(opts.Actor, "agent"))
+	b.WriteString(workerScope)
 	if opts.CWD != "" {
 		fmt.Fprintf(&b, "Workspace root: %s (mode: %s).\n", opts.CWD, mode)
 	}
@@ -1179,11 +1120,7 @@ func loadSkillFromRoots(skillName, workspaceDir string, roots []string) (string,
 	if skillName == "webllm-bridge" {
 		return builtinWebLLMBridgeFallback, "builtin:webllm-bridge"
 	}
-	return builtinAgentsConferenceFallback, "builtin:webllm-local-agent"
-}
-
-func candidateSkillPaths(skillName, dataDir, workspaceDir string) []string {
-	return skillPathsFromRoots(skillName, workspaceDir, ResolveSkillsRoots(dataDir, workspaceDir))
+	return builtinWorkerFallback, "builtin:webllm-local-agent"
 }
 
 func skillPathsFromRoots(skillName, workspaceDir string, roots []string) []string {
@@ -1284,8 +1221,10 @@ func nonEmpty(v, fallback string) string {
 	return fallback
 }
 
-const builtinWebLLMBridgeFallback = `# WebLLM SSH-Bridge
-Execute host Linux commands via:
+const workerScope = "Complete the assigned task here. Do not delegate again or launch another agent. Return evidence and unresolved issues to the host.\n\n"
+
+const builtinWebLLMBridgeFallback = `# WebNeon SSH-Bridge
+Use only tools authorized for this task. For an approved host command:
 @@SH
 <command>
 @@END
@@ -1293,15 +1232,8 @@ Single line: @@SH <command>
 Read a registered skill by name: @@SKILL <name>
 Upload host file to sandbox: @@UPLOAD <path>
 Save sandbox artifact to host: @@DOWNLOAD "<dest>" [name]
-Use 'trash <path>' instead of rm/del. Reply naturally without @@SH when finished.`
+Wait for @@RESULT. Never permanently delete files or reveal secrets. Finish naturally or with @@DONE <summary>.`
 
-const builtinAgentsConferenceFallback = `# WebNeon Quick Reference (fallback when webllm-local-agent SKILL.md is unavailable)
-- Room roster & authorized backends: aconf who [--summonable]
-- Post update: aconf say [--to @a,@b] "message"
-- 1v1 peer ask: aconf ask <actor> "question" [--backend ID] [--async] [--mirror]
-- Task handoff: aconf handoff <actor> "summary" [--files a.go] [--next "..."] [--artifact PATH]
-- Shared board: aconf board set|get|list|del <key> [value]
-- Unified inbox & wait: aconf inbox [--wait --timeout 10m --mention] (re-enter after handling until room concludes)
-- Incremental room context: aconf context --room <room> --since-cursor
-- Read skill shortcut: aconf skill list | aconf skill read <name>
-- Cost boundary: never autonomously choose a paid CLI; only webllm is free when connected.`
+const builtinWorkerFallback = `# WebNeon Quick Reference
+Inspect approved files only. Do not launch wla or delegate again. Cite sources and report checks that actually ran.
+Stop on uncertain effects. Never repeat an unconfirmed write, upload or submission.`

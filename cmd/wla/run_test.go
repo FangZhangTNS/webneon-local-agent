@@ -45,6 +45,10 @@ func TestRunDryRunPresets(t *testing.T) {
 	prompt := runFixtureFile(t, ws, "\u4efb\u52a1 file.md", "\uFEFFprivate task\r\n")
 	runFixtureFile(t, ws, "audio.wav", "not actual audio")
 	runFixtureFile(t, ws, "src/a.txt", "private source")
+	resolvedRoot, err := filepath.EvalSymlinks(filepath.Join(ws, "src"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, preset := range []string{"review", "edit", "ask", "shell"} {
 		code, out := captureCLIStdout(t, []string{"--contract", "v1", "run", "--dry-run", "--preset", preset, "--root", "src", "--prompt-file", filepath.Base(prompt), "--file", "audio.wav", "--transcode-audio", "mp3", "--pack", "*.txt", "--budget", "1m30s", "--wait-timeout", "0.5s", "--out-report", "report.md", "--attach-tree"})
 		var result struct {
@@ -68,7 +72,7 @@ func TestRunDryRunPresets(t *testing.T) {
 		if (p.Mode == "ssh") != (preset == "shell") || slices.Contains(p.Tools, "sh") != (preset == "shell") || slices.Contains(p.Tools, "write") == p.ReadOnly || (len(p.Tools) == 0) != (preset == "ask") {
 			t.Fatal(out)
 		}
-		if p.Prompt.Source != prompt || len(p.Prompt.SHA256) != 64 || p.Root != filepath.Join(ws, "src") || p.OutReport != filepath.Join(ws, "report.md") || p.BudgetMs != 90000 || p.WaitTimeoutMs != 500 || len(p.Unverified) == 0 {
+		if p.Prompt.Source != prompt || len(p.Prompt.SHA256) != 64 || p.Root != resolvedRoot || p.OutReport != filepath.Join(ws, "report.md") || p.BudgetMs != 90000 || p.WaitTimeoutMs != 500 || len(p.Unverified) == 0 {
 			t.Fatal(out)
 		}
 		if len(p.Attachments) != 2 || p.Attachments[0].Transcode != "mp3" || p.Attachments[0].SHA256 != runDigest([]byte("not actual audio")) || len(p.Attachments[1].Sources) != 1 || len(p.Attachments[1].SHA256) != 64 {

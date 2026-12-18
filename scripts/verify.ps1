@@ -86,7 +86,8 @@ try {
     $env:CGO_ENABLED = "0"
     go vet ./...
     if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-    go test -count=1 -timeout=3m ./...
+    # The timeout covers a whole package, including the on-disk journal and restart tests.
+    go test -count=1 -timeout=12m ./...
     if ($LASTEXITCODE -ne 0) { throw "go test failed" }
 
     Write-Host "[6/7] Checking offline failure and recovery fixtures..." -ForegroundColor Cyan

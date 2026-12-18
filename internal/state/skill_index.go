@@ -50,9 +50,9 @@ func (opts ContextInjectOptions) writeSkillIndex(b *strings.Builder, skills []Re
 		} else {
 			b.WriteString("## [Injected] skill-list (Registered Skills)\n\n")
 			if target == webSkillIndex {
-				b.WriteString("Use `@@SKILL <name>` (or `@@SH wla skill read <name>`) to read a skill's full content without typing file paths:\n\n")
-			} else if opts.Preset != "shell" || !opts.ReadOnly {
-				b.WriteString("Use `wla skill read <name>` to read a skill's full content on demand:\n\n")
+				b.WriteString("Use `@@SKILL <name>` to read an available skill.\n\n")
+			} else {
+				b.WriteString("If a manual is needed, request it from the host.\n\n")
 			}
 		}
 		// Charge rounded estimates per row; a long description cannot crowd out later short rows.
@@ -74,9 +74,8 @@ func (opts ContextInjectOptions) writeSkillIndex(b *strings.Builder, skills []Re
 				b.WriteString("If available, use `@@SKILL :list` to browse and `@@SKILL <name>` to read. ")
 			case providerSkillIndex:
 				b.WriteString("If available, call `read_skill` with name `:list` to browse, then with a skill name to read. ")
-			}
-			if opts.Preset != "shell" || !opts.ReadOnly {
-				b.WriteString("With shell access, use `wla skill list` and `wla skill read <name>`.")
+			default:
+				b.WriteString("Ask the host for omitted entries.")
 			}
 			b.WriteByte('\n')
 		}

@@ -1,10 +1,20 @@
-# Inputs and permissions
+# Planning, inputs and permissions
 
-Use `run --preset ask` for supplied text only. The separate `wla ask` command has different permissions. Avoid recursive delegation, including `subagent spawn` from a worker.
+## Plan and verify
+
+Keep the main conversation local. Give each worker one question, approved files, forbidden actions, a time budget and a stopping condition. Include only the context needed to answer it. For example: "Compare the retry rules in spec.pdf with client.go. Cite page and line numbers for each difference. Do not edit or run commands. Stop after checking submission and cancellation."
+
+Run dependent steps in order. Parallelize only independent read-only checks within the user's concurrency limit and available capacity. Check each task separately and save a distinct request ID before each submission. Never split an uncertain request into replacement jobs. Serialize changes in a shared checkout.
+
+Check each citation against the original file or image. For changes, review the diff and run authorized tests locally. Resolve conflicting results against the source and report any gaps with the relevant request IDs.
+
+## Choose the preset
+
+Use `run --preset ask` for supplied material that needs no local tools. The separate `wla ask` command has different permissions. Never delegate from a worker.
 
 Use `review` for read-only inspection, `edit` for authorized workspace edits without a shell, and `shell` only with explicit command authorization. Add `--restrict-root` for shell work and prefer an isolated checkout. Path checks do not isolate processes. State the exact question, allowed files, forbidden changes, required evidence and stopping condition.
 
-For shell tasks check `doctor --ready --preset shell --account <id>` on the selected account. Stop on `SHELL_UNAVAILABLE`. The preview's `localShellDetected` describes only the caller's environment.
+Replace `review` with the chosen preset in both the readiness command and `$scope` in SKILL.md. For shell tasks check `doctor --ready --preset shell --account <id>` on the selected account. Stop on `SHELL_UNAVAILABLE`. The preview's `localShellDetected` describes only the caller's environment.
 
 CLI jobs skip automatic `AGENTS.md` rules. Add `--with-agents` only for rules that are needed and safe to share. Never combine it with `--clean` or `--no-bootstrap`. Use a fresh task to change modes; old conversations retain prior context. Isolated presets do not gain extra tools from rules.
 

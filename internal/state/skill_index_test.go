@@ -75,9 +75,12 @@ func TestSkillIndexAcrossBootstraps(t *testing.T) {
 	provider := BuildProviderSystemPrompt(opts, nil).Text
 	cli := BuildCLIBootstrapContext(opts, "task").Text
 	for _, got := range []string{web, provider, cli} {
-		if !utf8.ValidString(got) || !strings.Contains(got, row) || strings.Contains(got, "a-big") || !strings.Contains(got, "3 skill(s) omitted") || !strings.Contains(got, "wla skill list") {
+		if !utf8.ValidString(got) || !strings.Contains(got, row) || strings.Contains(got, "a-big") || !strings.Contains(got, "3 skill(s) omitted") || strings.Contains(got, "wla skill ") {
 			t.Fatal("expected one complete row plus a discovery hint")
 		}
+	}
+	if !strings.Contains(cli, "Ask the host for omitted entries") {
+		t.Fatal("missing host lookup instructions")
 	}
 	for _, got := range []string{web, provider} {
 		if !strings.Contains(got, "TEST-PROJECT-RULE") || !strings.Contains(got, "READ-ONLY") || !strings.Contains(got, ":list") {
@@ -154,7 +157,7 @@ func TestShellPresetOnlyAdvertisesEnabledTools(t *testing.T) {
 					t.Fatalf("unexpected %s in %s", op, text)
 				}
 			}
-			if !strings.Contains(text, "`tool`: test") || strings.Contains(text, "wla skill read") == readOnly {
+			if !strings.Contains(text, "`tool`: test") || !strings.Contains(text, "request it from the host") || strings.Contains(text, "wla skill ") {
 				t.Fatal(text)
 			}
 		}

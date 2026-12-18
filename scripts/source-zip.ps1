@@ -33,6 +33,7 @@ function Get-SourceFiles {
 assets wla-256.png wla.ico
 cmd/wla accounts.go accounts_privacy_test.go agent_framework.go chat.go chat_slot_test.go cli_test.go contract.go
 cmd/wla framework.go job_output.go jobs.go main.go manage.go pack.go recovery_contract_test.go rsrc_windows_amd64.syso
+cmd/wla pack_other.go pack_windows.go pack_windows_test.go
 cmd/wla run.go run_attachments_test.go run_context_test.go run_input.go run_input_test.go run_schema.go run_test.go
 cmd/wla serve.go tools.go
 cmd/wla/testdata/legacy cases.json

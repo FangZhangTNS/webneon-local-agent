@@ -31,6 +31,19 @@ func TestDetectGitBashUnderCustomProgramFiles(t *testing.T) {
 	}
 }
 
+func assertShellCWD(t *testing.T, sh *ShellSession, want string) {
+	t.Helper()
+	got := sh.CWD()
+	a, err := os.Stat(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(want)
+	if err != nil || !filepath.IsAbs(got) || !a.IsDir() || !os.SameFile(a, b) {
+		t.Fatalf("expected persisted CWD %q, got %q: %v", want, got, err)
+	}
+}
+
 func TestShellSessionPersistsCWDAndExecutesLinuxCommands(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "alpha")
@@ -53,9 +66,7 @@ func TestShellSessionPersistsCWDAndExecutesLinuxCommands(t *testing.T) {
 	if !strings.Contains(res1.Stdout, "hello.txt") {
 		t.Fatalf("expected hello.txt in stdout, got %q", res1.Stdout)
 	}
-	if !strings.EqualFold(filepath.Clean(sh.CWD()), filepath.Clean(sub)) {
-		t.Fatalf("expected persisted CWD %q, got %q", sub, sh.CWD())
-	}
+	assertShellCWD(t, sh, sub)
 
 	// Second turn should already be inside alpha/
 	res2 := sh.Run(context.Background(), "cat hello.txt")
@@ -133,17 +144,13 @@ func TestShellSessionStderrTruncationTrapCWDAndTimeoutCleanup(t *testing.T) {
 		if resSetE.ExitCode == 0 {
 			t.Fatalf("expected non-zero exit under set -e, got %+v", resSetE)
 		}
-		if !strings.EqualFold(filepath.Clean(sh.CWD()), filepath.Clean(sub)) {
-			t.Fatalf("expected CWD %q persisted after set -e failure, got %q", sub, sh.CWD())
-		}
+		assertShellCWD(t, sh, sub)
 
 		resExit := sh.Run(context.Background(), "cd ..\nexit 7")
 		if resExit.ExitCode != 7 {
 			t.Fatalf("expected exit code 7, got %d", resExit.ExitCode)
 		}
-		if !strings.EqualFold(filepath.Clean(sh.CWD()), filepath.Clean(root)) {
-			t.Fatalf("expected CWD %q persisted after explicit exit 7, got %q", root, sh.CWD())
-		}
+		assertShellCWD(t, sh, root)
 
 		// 2. stderr exceeding MaxShellOutputBytes must truncate safely with marker.
 		resErr := sh.Run(context.Background(), "awk 'BEGIN { for (i=0; i<4000; i++) printf \"\u9519\u8bef\u65e5\u5fd7%04d\\n\", i }' >&2")
@@ -208,18 +215,14 @@ func TestPowerShellWrappedScriptPersistsCWDOnExitAndThrow(t *testing.T) {
 	if resExit.ExitCode != 7 {
 		t.Fatalf("expected exit code 7, got %d stderr=%q err=%q", resExit.ExitCode, resExit.Stderr, resExit.Error)
 	}
-	if !strings.EqualFold(filepath.Clean(sh.CWD()), filepath.Clean(sub)) {
-		t.Fatalf("expected CWD %q persisted after ps exit 7, got %q", sub, sh.CWD())
-	}
+	assertShellCWD(t, sh, sub)
 
 	// 2. Terminating error `throw` must still persist CWD via finally block and exit non-zero.
 	resThrow := sh.Run(context.Background(), "Set-Location ..; throw 'boom'")
 	if resThrow.ExitCode == 0 {
 		t.Fatalf("expected non-zero exit code on throw, got %+v", resThrow)
 	}
-	if !strings.EqualFold(filepath.Clean(sh.CWD()), filepath.Clean(root)) {
-		t.Fatalf("expected CWD %q persisted after ps throw, got %q", root, sh.CWD())
-	}
+	assertShellCWD(t, sh, root)
 }
 
 func TestShellUTF8AndIdleTimeoutWatchdogAndHeaderParsing(t *testing.T) {

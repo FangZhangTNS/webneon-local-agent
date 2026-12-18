@@ -78,7 +78,7 @@ For `ask` and `chat`, `--cwd` resolves from the calling directory. `--project` a
 
 Without an explicit actor, `-c` selects the most recently updated conversation in the selected project, ignoring pin and running order. With no active or explicit project it searches all rooms. An empty selection returns `SESSION_NOT_FOUND`, including for history and abort. Restoring an archive with conflicting active history returns `ARCHIVE_RESTORE_CONFLICT`; archive the current conversation before restoring. A failed snapshot stops compaction.
 
-`skill roots add` saves an absolute path. Earlier relative mounts may need to be removed and added again from their original working directory. A skill name and its references resolve within the same selected directory. The `shell` preset uses the task tool catalog and a compact skill index. With shell access, use `wla skill list` and `wla skill read`; the preset does not grant dedicated skill, plugin, delegation or MCP operations.
+`skill roots add` saves an absolute path. Earlier relative mounts may need to be removed and added again from their original working directory. A skill name and its references resolve within the same selected directory. The `shell` preset uses the task tool catalog and a compact skill index. The host can inspect `wla skill list` and `wla skill read <name>` and supply approved excerpts. Workers should request missing instructions from the host. The preset does not grant dedicated skill, plugin, delegation or MCP operations.
 
 ## Results and recovery
 

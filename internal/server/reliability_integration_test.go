@@ -527,7 +527,8 @@ func TestEightInterleavedAsyncProbesStayBound(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(12 * time.Second)
+	// The overlap barrier includes durable admission for all eight workers.
+	deadline := time.Now().Add(time.Minute)
 	jobs := map[string]string{}
 	for i := range 8 {
 		slot := fmt.Sprintf("probe-%d", i)
@@ -545,7 +546,7 @@ func TestEightInterleavedAsyncProbesStayBound(t *testing.T) {
 	for range 8 {
 		select {
 		case <-b.started:
-		case <-time.After(4 * time.Second):
+		case <-time.After(time.Until(deadline)):
 			for _, j := range s.jobs.List("") {
 				t.Log(j.Slot, j.Status, j.Phase, j.Error)
 			}

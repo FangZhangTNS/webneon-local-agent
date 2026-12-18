@@ -57,6 +57,10 @@ def unpack(archive, dest, current=False, require_guides=False):
     for name in REQUIRED:
         check((dest / name).stat().st_size > 0, f'empty ZIP file: {name}')
     if current:
+        for worker in ('webllm-bridge', 'webllm-local-agent'):
+            manual = Path(worker) / 'SKILL.md'
+            check((dest / 'skills' / manual).read_bytes() == (ROOT / 'skill' / manual).read_bytes(),
+                  f'stale packaged worker manual: {worker}')
         notices = (dest / 'THIRD-PARTY-NOTICES.txt').read_text(encoding='utf8')
         for notice in ('Copyright (C) Microsoft Corporation', 'Vita Nuova Holdings', 'Developed at SunPro',
                        'Copyright (C) 2004 by Sun Microsystems'):
@@ -80,6 +84,7 @@ def unpack(archive, dest, current=False, require_guides=False):
         check(skill[0:2] == ['---', 'name: webneon'] and skill[2].startswith('description: ') and skill[3] == '---'
               and len(skill[2]) <= 1037 and ': ' not in skill[2][13:], 'invalid host skill metadata')
         check(len('\n'.join(skill)) < 3800 and 'accounts list' not in '\n'.join(skill), 'host fast path expanded')
+        check('Workers must never call `wla`' in '\n'.join(skill), 'missing host/worker boundary')
         setup = (dest / HOST_REFS[0]).read_text(encoding='utf8')
         for term in ['chrome://extensions', 'Load unpacked', 'data.extensionDir', 'manifest.json', 'EXT_NOT_CONNECTED',
                      'accounts scan --profile', 'Start WebNeon.cmd']:
@@ -457,22 +462,25 @@ def exercise_recovery(folder, home):
     return done['id'], accepted['id']
 
 
+def retry_windows_lock(operation, *args):
+    # Windows may briefly keep a mapped executable locked after process.wait().
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            return operation(*args)
+        except PermissionError as exc:
+            if getattr(exc, 'winerror', None) not in (5, 32) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
 @contextmanager
 def portable_directory():
     sandbox = tempfile.TemporaryDirectory(prefix='wla portable ')
     try:
         yield sandbox.name
     finally:
-        # Windows may briefly keep a mapped executable locked after process.wait().
-        deadline = time.monotonic() + 5
-        while True:
-            try:
-                sandbox.cleanup()
-                break
-            except PermissionError as exc:
-                if getattr(exc, 'winerror', None) not in (5, 32) or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.1)
+        retry_windows_lock(sandbox.cleanup)
 
 
 def lifecycle(archive, previous, require_guides):
@@ -491,8 +499,8 @@ def lifecycle(archive, previous, require_guides):
         with closing(sqlite3.connect(database)) as db:
             db.execute('INSERT INTO meta_kv(key,value) VALUES (?,?)', (key, value))
             db.commit()
-        active.rename(backup)
-        upgrade.rename(active)
+        retry_windows_lock(active.rename, backup)
+        retry_windows_lock(upgrade.rename, active)
         new = smoke_start(active, home, env, 'upgrade')
         manifest = json.loads((active / 'extension/manifest.json').read_bytes())
         check(new['displayName'] == 'WebNeon' and new['release'] == manifest['version_name']
@@ -512,8 +520,8 @@ def lifecycle(archive, previous, require_guides):
         exercise_missing_shell(active, base / 'no shell')
         recovery = base / 'isolated recovery'
         completed, interrupted = exercise_recovery(active, recovery)
-        active.rename(upgrade)
-        backup.rename(active)
+        retry_windows_lock(active.rename, upgrade)
+        retry_windows_lock(backup.rename, active)
         check(smoke_start(active, home, env, 'rollback') == old, 'wrong rollback build')
         recovery_env = isolated_env(recovery)
         with packaged_service(active, recovery, recovery_env, 'downgrade'):

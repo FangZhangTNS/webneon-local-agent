@@ -1111,12 +1111,12 @@ func FormatResults(results []OpResult, maxChars int) string {
 // default "ssh" runner mode (`@@SH ... @@END`, `@@SKILL`, `@@UPLOAD`, `@@DOWNLOAD`, `@@DONE`).
 func BuildPrompt(taskText string, allowDispatch bool) string {
 	task := strings.TrimSpace(taskText)
-	if strings.Contains(task, "# WebLLM SSH-Bridge") ||
+	if strings.Contains(task, "# WebNeon SSH-Bridge") || strings.Contains(task, "# WebLLM SSH-Bridge") ||
 		strings.Contains(task, "## WebNeon Bridge Protocol") || strings.Contains(task, "## webLLM-local-agent Bridge Protocol") {
 		return task + "\n"
 	}
 	var b strings.Builder
-	b.WriteString("# WebLLM SSH-Bridge\n\n")
+	b.WriteString("# WebNeon SSH-Bridge\n\n")
 	b.WriteString("You are connected to the local host workspace via WebNeon SSH-Bridge.\n")
 	b.WriteString("Emit one or more directives below, then stop and wait for `@@RESULT`:\n\n")
 	b.WriteString("- Run host shell commands (bash/PowerShell, Recycle-Only delete guard active):\n")

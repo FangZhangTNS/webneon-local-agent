@@ -31,7 +31,7 @@ func TestContextInjectCLIAndWebLLM(t *testing.T) {
 	// 1) EnsureAgentRuleFiles seeds clean distributable WebLLM AGENTS.md (no conference-AGENTS.md).
 	_, wgPath := EnsureAgentRuleFiles(dataDir)
 	wgDefaultRaw, err := os.ReadFile(wgPath)
-	if err != nil || !strings.Contains(string(wgDefaultRaw), "WebNeon") {
+	if err != nil || !strings.Contains(string(wgDefaultRaw), "WebNeon") || !strings.Contains(string(wgDefaultRaw), "--with-agents") || strings.Contains(string(wgDefaultRaw), "every new") {
 		t.Fatalf("default WebLLM AGENTS.md template not seeded: err=%v body=%q", err, string(wgDefaultRaw))
 	}
 	if err := os.WriteFile(wgPath, nil, 0o644); err != nil {
@@ -186,9 +186,44 @@ func TestContextInjectCLIAndWebLLM(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", emptyDataDir)
 	fallbackBody, fallbackSrc := loadSkillBody("webllm-local-agent", emptyDataDir, emptyWS)
 	if fallbackSrc == "builtin:webllm-local-agent" {
-		for _, want := range []string{"aconf who", "aconf say", "aconf ask", "aconf handoff", "aconf board", "aconf inbox", "Cost boundary"} {
+		for _, want := range []string{"WebNeon", "Do not launch wla", "Never repeat"} {
 			if !strings.Contains(fallbackBody, want) {
 				t.Fatalf("fallback cheat sheet missing %q:\n%s", want, fallbackBody)
+			}
+		}
+	}
+}
+
+func TestWorkerManualsAndFallbacks(t *testing.T) {
+	opts := skillIndexFixture(t)
+	opts.Room = "test"
+	for _, name := range []string{"webllm-bridge", "webllm-local-agent"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "skill", name, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, description := parseSkillFrontmatter(string(raw))
+		if id != name || !strings.Contains(description, "WebNeon") {
+			t.Fatalf("invalid worker manual: %s", name)
+		}
+		dir := filepath.Join(opts.WorkspaceDir, "skills", name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web := BuildWebLLMBootstrapContext(opts, "inspect").Text
+	for _, want := range []string{"# WebNeon SSH-Bridge", "# WebNeon worker", "Temporary jobs", "@@SKILL :list"} {
+		if !strings.Contains(web, want) {
+			t.Fatalf("missing worker guidance: %s", want)
+		}
+	}
+	for _, text := range []string{web, BuildCLIBootstrapContext(opts, "inspect").Text, builtinWebLLMBridgeFallback, builtinWorkerFallback} {
+		for _, bad := range []string{"aconf ", "@@SUBAGENT", "wla ask", "wla run", "wla chat", "wla accounts", "wla skill ", "Full history is persisted"} {
+			if strings.Contains(text, bad) {
+				t.Fatalf("unexpected worker instruction: %s", bad)
 			}
 		}
 	}

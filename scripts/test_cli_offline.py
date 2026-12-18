@@ -122,7 +122,8 @@ def replay_legacy(exe):
     cases = json.loads((FIXTURES / 'cases.json').read_text(encoding='utf-8'))
     check(len(cases) >= 8, 'incomplete legacy fixtures')
     with tempfile.TemporaryDirectory(prefix='wla replay ') as tmp:
-        cwd = Path(tmp)
+        # The CLI expands 8.3 aliases in the workspace root but preserves them in attachment paths.
+        cwd = Path(tmp).resolve(strict=True)
         env = isolated_env(cwd)
         (cwd / 'input file.md').write_text('fixture', encoding='utf-8')
         for case in cases:

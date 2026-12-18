@@ -1,6 +1,6 @@
 # Delegate a task from a local agent
 
-Give this page to the local agent that owns the user's conversation. The host keeps the plan, chooses permissions, verifies evidence and delivers the answer. WebNeon is a CLI worker. Never pass the main conversation wholesale or let the worker recursively invoke `wla`. The bundled legacy skill manuals are runtime references, not host setup instructions.
+Give this page to the local agent that owns the user's conversation. The host keeps the plan, chooses permissions, verifies evidence and delivers the answer. Never pass the main conversation wholesale or let a worker recursively invoke `wla`. The full browser SSH session loads two worker manuals: `webllm-bridge` describes the protocol and `webllm-local-agent` explains how to return evidence. These identifiers remain for compatibility. Install only `webneon` on the host.
 
 ## Install the host skill
 
@@ -52,7 +52,7 @@ $ready.data | Select-Object accountId,profileId
 Verify both identifiers against the intended account and profile before previewing. Automated hosts supply the saved account ID directly in place of `Read-Host`.
 
 ```powershell
-wla @cli run --dry-run @scope -- $task
+wla @cli run --dry-run --async @scope -- $task
 ```
 
 Check the preview's account, resolved root, tool list and attachments. Readiness reserves no slot. Keep the same `--account <id>` on readiness, preview and submission. `--preset shell` enables host commands and edits; use it only when the user authorized them. For shell tasks add `--restrict-root` and prefer an isolated checkout. A prompt alone cannot enforce permissions.

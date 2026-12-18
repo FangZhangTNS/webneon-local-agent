@@ -116,7 +116,14 @@ func buildContextPack(wsRoot string, specs []string, restrict bool) (contextPack
 	if err != nil {
 		return contextPack{}, err
 	}
-	ws := shellbridge.Workspace{Root: absRoot}
+	var ws *shellbridge.Workspace
+	if restrict {
+		ws, err = shellbridge.NewWorkspace(absRoot)
+		if err != nil {
+			return contextPack{}, fmt.Errorf("--pack: %w", err)
+		}
+		absRoot = ws.Root
+	}
 	seen := map[string]bool{}
 	var files []string
 
@@ -127,6 +134,9 @@ func buildContextPack(wsRoot string, specs []string, restrict bool) (contextPack
 		abs, aErr := filepath.Abs(p)
 		if aErr != nil {
 			return
+		}
+		if restrict && strings.Contains(abs, "~") {
+			abs = expandPackPath(abs)
 		}
 		key := strings.ToLower(filepath.Clean(abs))
 		if seen[key] {
