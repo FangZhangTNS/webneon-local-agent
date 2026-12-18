@@ -145,13 +145,18 @@ func cmdAccounts(opts globalOpts, args []string) error {
 		sub = strings.ToLower(strings.TrimSpace(args[0]))
 		rest = args[1:]
 	}
-	cli, err := opts.client()
-	if err != nil {
-		return err
-	}
 	fs := newFlagSet("accounts " + sub)
 	showEmails := fs.Bool("show-emails", false, "show full email addresses, including in exported accounts")
+	var scanTimeout *int
 	doJSON := func(method, path string, body, out any) error {
+		// Parse help and validate inputs before opening a connection.
+		cli, err := opts.client()
+		if err != nil {
+			return err
+		}
+		if scanTimeout != nil {
+			cli.SetTimeout(time.Duration(*scanTimeout) * time.Second)
+		}
 		return doAccountJSON(cli, *showEmails, method, path, body, out)
 	}
 	switch sub {
@@ -196,11 +201,10 @@ func cmdAccounts(opts globalOpts, args []string) error {
 		profile := fs.String("profile", "", "target Chrome profile ID (empty = scan all connected profiles)")
 		maxSlot := fs.Int("max-slot", 8, "maximum /u/N slot index to scan")
 		noImport := fs.Bool("no-import", false, "discover without importing into pool")
-		timeoutSec := fs.Int("timeout", 180, "timeout in seconds")
+		scanTimeout = fs.Int("timeout", 180, "timeout in seconds")
 		if err := parseArgs(fs, rest); err != nil {
 			return err
 		}
-		cli.SetTimeout(time.Duration(*timeoutSec) * time.Second)
 		doImport := !*noImport
 		var res protocol.AccountScanResponse
 		if err := doJSON(http.MethodPost, "/api/accounts/webllm/scan", protocol.AccountScanRequest{

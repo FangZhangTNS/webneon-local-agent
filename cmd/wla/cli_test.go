@@ -43,10 +43,19 @@ func captureCLIStdout(t *testing.T, args []string) (int, string) {
 }
 
 func TestSubcommandHelpPrintsFlagsAndExitsZero(t *testing.T) {
+	runTestState(t)
 	cases := []struct {
 		args     []string
 		contains []string
 	}{
+		{
+			args:     []string{"--contract", "v1", "accounts", "--help"},
+			contains: []string{"wla accounts list", "-show-emails"},
+		},
+		{
+			args:     []string{"--contract", "v1", "accounts", "scan", "--help"},
+			contains: []string{"wla accounts scan", "-profile", "-timeout"},
+		},
 		{
 			args:     []string{"run", "--help"},
 			contains: []string{"wla run", "-room", "-actor", "-ephemeral", "-async", "-read-only", "-pack", "-attach-tree", "-provider", "-model", "-account", "-clean", "-transcode-audio", "-with-agents"},
