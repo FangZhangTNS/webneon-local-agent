@@ -968,12 +968,42 @@
     if ((tag === "TEXTAREA" || tag === "INPUT") && typeof box.value === "string") {
       return box.value;
     }
-    // Quill uses one paragraph per line and a single BR for an empty paragraph.
+    // Quill and Lexical use one paragraph per line and a single BR for an empty paragraph.
+    // Lexical wraps line text in inline <span data-lexical-text="true"> elements, so
+    // reading n.innerText collapses leading/trailing/consecutive spaces under CSS rules.
+    const BLOCK_ROW_CHILD = /^(P|DIV|LI|BLOCKQUOTE|PRE|H[1-6]|UL|OL|TABLE|TR)$/;
+    const readInlineRow = (node) => {
+      let out = "";
+      const kids = [...node.childNodes];
+      for (let i = 0; i < kids.length; i++) {
+        const c = kids[i];
+        if (c.nodeType === 3) {
+          out += c.nodeValue || "";
+        } else if (c.nodeType === 1) {
+          const ct = String(c.tagName || "").toUpperCase();
+          if (ct === "BR") {
+            const isTrailingPlaceholder = i === kids.length - 1 && out.length > 0 && !out.endsWith("\n");
+            if (!isTrailingPlaceholder) out += "\n";
+          } else if (BLOCK_ROW_CHILD.test(ct)) {
+            return null;
+          } else {
+            const sub = readInlineRow(c);
+            if (sub === null) return null;
+            out += sub;
+          }
+        }
+      }
+      return out;
+    };
     const rows = [...box.childNodes];
     if (rows.length === 1 && rows[0].tagName === "BR") return "";
     if (rows.length && rows.every((n) => n.tagName === "P" || n.tagName === "DIV")) {
-      return rows.map((n) => n.childNodes.length === 1 && n.childNodes[0].tagName === "BR" ? "" :
-        n.children.length === 0 ? n.textContent : n.innerText).join("\n");
+      return rows.map((n) => {
+        if (n.childNodes.length === 1 && n.childNodes[0].tagName === "BR") return "";
+        if (n.children.length === 0) return n.textContent;
+        const inline = readInlineRow(n);
+        return inline !== null ? inline : n.innerText;
+      }).join("\n");
     }
     if (rows.length && rows.every((n) => n.nodeType === 3)) return box.textContent;
     return box.innerText || "";

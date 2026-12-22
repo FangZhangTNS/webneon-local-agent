@@ -1004,6 +1004,44 @@ test("Lexical contenteditable NBSP encoding of consecutive spaces is accepted wi
   assert.deepEqual(clicks, ["click"]);
 });
 
+test("Lexical paragraph with inline span preserves leading and consecutive spaces without innerText collapsing", async () => {
+  const prompt = "header\n  recast: JT_1314  ['a', 'b']\n    keys:  ['x']\n\ntail  ";
+  const { box, send, adapter, body, el, clicks } = composer();
+  box.isContentEditable = true;
+  box.setAttribute("data-lexical-editor", "true");
+  box.addEventListener("paste", (ev) => {
+    ev.preventDefault();
+    box.innerHTML = "";
+    box.childNodes.length = 0;
+    for (const line of prompt.split("\n")) {
+      if (line === "") {
+        box.appendChild(el("p", {}, "", [el("br")]));
+      } else {
+        const span = el("span", { "data-lexical-text": "true" }, line);
+        const p = el("p", { dir: "ltr" }, "", [span]);
+        // Simulate browser CSS innerText whitespace collapsing on <p><span>...</span></p>.
+        Object.defineProperty(p, "innerText", {
+          configurable: true,
+          get() { return line.trim().replace(/ {2,}/g, " "); },
+        });
+        box.appendChild(p);
+      }
+    }
+  });
+  send.addEventListener("click", () => {
+    body.appendChild(el("user-query", {}, "", [
+      el("div", { class: "query-text" }, "", prompt.split("\n").map((line) =>
+        el("p", { class: "query-text-line" }, line === "" ? "\u00a0" : line)
+      )),
+    ]));
+    box.childNodes.length = 0;
+    box.innerText = "";
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0);
+  assert.equal(sent.acknowledged, true, sent.reason);
+  assert.deepEqual(clicks, ["click"]);
+});
+
 test("re-render replaces editor and send control; only the current button can submit", async () => {
   const { adapter, box, send, clicks, body, el, area, sandbox } = composer();
   let ticks = 0;
