@@ -1068,6 +1068,17 @@ test("Lexical stripping U+200B zero-width spaces on paste is accepted while visi
   const sent = await adapter.sendPrompt(prompt, "", "", 0);
   assert.equal(sent.acknowledged, true, sent.reason);
   assert.deepEqual(clicks, ["click"]);
+  const oldUq = body.querySelector("user-query");
+  if (oldUq) detach(oldUq);
+  body.appendChild(el("user-query", {}, "", [
+    el("div", { class: "query-text" }, "", stripped.split("\n").map((line) =>
+      el("p", { class: "query-text-line" }, line)
+    )),
+  ]));
+  body.appendChild(el("model-response", {}, "", [el("message-content", {}, "ZWSP_REMOUNT_OK")]));
+  const polled = adapter.pollWorker(true);
+  assert.equal(polled.responseBound, true);
+  assert.equal(polled.msgText, "ZWSP_REMOUNT_OK");
 });
 
 test("re-render replaces editor and send control; only the current button can submit", async () => {

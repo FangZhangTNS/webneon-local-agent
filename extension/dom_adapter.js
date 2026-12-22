@@ -340,13 +340,24 @@
     return normalizeLines(lines.length ? lines.map(content).join("\n") : content(body));
   }
 
+  function normalizePromptEq(s) {
+    return normalizeLines(s).replace(/[\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ");
+  }
+
+  function samePromptText(a, b) {
+    if (a === b) return true;
+    const na = normalizePromptEq(a);
+    const nb = normalizePromptEq(b);
+    return na.length === nb.length && na === nb;
+  }
+
   function matchesTurnUser(turn, user, uqs) {
     if (!turn.user || !user) return false;
     const id = messageId(user);
     if (turn.userId && id && turn.userId !== id) return false;
     if (turn.user === user || (turn.userId && turn.userId === id)) {
       if (!turn.userId && id) turn.userId = id;
-      return getQueryText(user).replace(/\n+$/, "") === turn.prompt || (turn.queryBody && user.contains(turn.queryBody) &&
+      return samePromptText(getQueryText(user).replace(/\n+$/, ""), turn.prompt) || (turn.queryBody && user.contains(turn.queryBody) &&
         turn.queryBody.matches('.query-text, [data-test-id="user-query-text"], .user-query-text') &&
         turn.queryBody.textContent === turn.queryBodyText);
     }
@@ -354,7 +365,8 @@
     const freshRemount = turn.emptyStart && uqs.length === 1 && !turn.response && user.matches('user-query');
     if (turn.samePrompt || turn.userId || turn.user.isConnected || uqs.includes(turn.user) ||
         (!freshRemount && uqs.length !== turn.userCount) || turn.previousUsers.has(user) || turn.previousIds.has(id) ||
-        getQueryText(user).replace(/\n+$/, "") !== turn.prompt || uqs.filter((u) => getQueryText(u).replace(/\n+$/, "") === turn.prompt).length !== 1) return false;
+        !samePromptText(getQueryText(user).replace(/\n+$/, ""), turn.prompt) ||
+        uqs.filter((u) => samePromptText(getQueryText(u).replace(/\n+$/, ""), turn.prompt)).length !== 1) return false;
     turn.user = user;
     turn.userId = id;
     return true;
@@ -3621,7 +3633,7 @@
     }
     const expectedQuery = expected.replace(/\n+$/, "");
     const previousIds = new Set(before.map(messageId).filter(Boolean));
-    const samePrompt = before.some((node) => getQueryText(node).replace(/\n+$/, "") === expectedQuery);
+    const samePrompt = before.some((node) => samePromptText(getQueryText(node).replace(/\n+$/, ""), expectedQuery));
     const oldResponses = queryModelResponses(d);
     const turn = {
       prompt: expectedQuery, user: null, samePrompt, previousUsers: new WeakSet(before), previousIds, oldResponses: new WeakSet(oldResponses),
