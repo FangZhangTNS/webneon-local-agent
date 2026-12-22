@@ -1450,3 +1450,19 @@ test("blank query-text-line with Angular comment node alongside BR still matches
   assert.equal(res.ok, true);
   assert.equal(res.acknowledged, true);
 });
+
+test("prompt-file trailing newline trimmed by Gemini still acknowledges submission", async () => {
+  const { body, el, adapter, send } = composer();
+  const prompt = "Line one\n\nLine three\n";
+  send.addEventListener("click", () => {
+    const qt = el("div", { class: "query-text" }, "", [
+      el("p", { class: "query-text-line" }, "Line one"),
+      el("p", { class: "query-text-line" }, "", [el("br")]),
+      el("p", { class: "query-text-line" }, "Line three"),
+    ]);
+    body.appendChild(el("user-query", {}, "", [qt]));
+  });
+  const res = await adapter.sendPrompt(prompt, "", "", 0);
+  assert.equal(res.ok, true);
+  assert.equal(res.acknowledged, true);
+});

@@ -346,7 +346,7 @@
     if (turn.userId && id && turn.userId !== id) return false;
     if (turn.user === user || (turn.userId && turn.userId === id)) {
       if (!turn.userId && id) turn.userId = id;
-      return getQueryText(user) === turn.prompt || (turn.queryBody && user.contains(turn.queryBody) &&
+      return getQueryText(user).replace(/\n+$/, "") === turn.prompt || (turn.queryBody && user.contains(turn.queryBody) &&
         turn.queryBody.matches('.query-text, [data-test-id="user-query-text"], .user-query-text') &&
         turn.queryBody.textContent === turn.queryBodyText);
     }
@@ -354,7 +354,7 @@
     const freshRemount = turn.emptyStart && uqs.length === 1 && !turn.response && user.matches('user-query');
     if (turn.samePrompt || turn.userId || turn.user.isConnected || uqs.includes(turn.user) ||
         (!freshRemount && uqs.length !== turn.userCount) || turn.previousUsers.has(user) || turn.previousIds.has(id) ||
-        getQueryText(user) !== turn.prompt || uqs.filter((u) => getQueryText(u) === turn.prompt).length !== 1) return false;
+        getQueryText(user).replace(/\n+$/, "") !== turn.prompt || uqs.filter((u) => getQueryText(u).replace(/\n+$/, "") === turn.prompt).length !== 1) return false;
     turn.user = user;
     turn.userId = id;
     return true;
@@ -3526,11 +3526,12 @@
     if (before.at(-1) !== initialUser || (typeof beforeUqCount === "number" && before.length !== beforeUqCount)) {
       return fail("TURN_CHANGED");
     }
+    const expectedQuery = expected.replace(/\n+$/, "");
     const previousIds = new Set(before.map(messageId).filter(Boolean));
-    const samePrompt = before.some((node) => getQueryText(node) === expected);
+    const samePrompt = before.some((node) => getQueryText(node).replace(/\n+$/, "") === expectedQuery);
     const oldResponses = queryModelResponses(d);
     const turn = {
-      prompt: expected, user: null, samePrompt, previousUsers: new WeakSet(before), previousIds, oldResponses: new WeakSet(oldResponses),
+      prompt: expectedQuery, user: null, samePrompt, previousUsers: new WeakSet(before), previousIds, oldResponses: new WeakSet(oldResponses),
       emptyStart: !before.length && !oldResponses.length && !/\/app\/[a-zA-Z0-9_-]+/.test(loc.pathname || ''),
       oldIds: new Set(oldResponses.map(messageId).filter(Boolean)),
     };
@@ -3578,7 +3579,7 @@
       uqs = queryUserQueries(d);
       const latest = uqs.at(-1);
       const id = messageId(latest);
-      if (latest && !before.includes(latest) && !previousIds.has(id) && getQueryText(latest) === expected) {
+      if (latest && !before.includes(latest) && !previousIds.has(id) && getQueryText(latest).replace(/\n+$/, "") === expectedQuery) {
         // A same-text remount without an old anchor or a distinct stable id is ambiguous.
         const advanced = !initialUser || follows(latest, initialUser) || !samePrompt ||
           (id && previousIds.size === before.length);
