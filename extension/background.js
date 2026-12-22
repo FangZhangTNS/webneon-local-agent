@@ -3117,18 +3117,19 @@ async function runRPC(method, params) {
               let retryGate = null;
               for (let a = 0; a < 8; a++) {
                 retryGate = await checkGate();
-                if (retryGate && retryGate.ok) break;
+                if (retryGate && (retryGate.ok || retryGate.code === "EDITOR_DRAFT_RETAINED")) break;
                 if (!isTransientSendGate(retryGate) || a >= 7) break;
                 await sleep(500);
               }
-              if (retryGate?.ok && Number(retryGate.uqCount || 0) === evidence.beforeQueries) {
+              const retrySelfDraft = retryGate?.code === "EDITOR_DRAFT_RETAINED";
+              if ((retryGate?.ok || retrySelfDraft) && Number(retryGate.uqCount || 0) === evidence.beforeQueries) {
                 await requireBackgroundWindow(info.windowId);
                 await guardPageAction(slot, info, params, { submitUnknown: true }, { submitUnknown: false });
                 try {
                   checkBudget(params);
                   turnRequests.set(info.tabId, { generation: info.generation, generationRequest: false, batchRequests: 0 });
                   sent = await execAdapter(info.tabId, "sendPrompt", [
-                    prompt, headFp, tailFp, retryGate.uqCount, params.deadlineUnixMs || 0, names, true,
+                    prompt, headFp, tailFp, retryGate.uqCount, params.deadlineUnixMs || 0, names, true, retrySelfDraft,
                   ]);
                 } catch (_) {
                   throw makeErr("SUBMIT_UNKNOWN", "submission receipt unavailable after reload retry");
@@ -3381,6 +3382,18 @@ async function runRPC(method, params) {
       const rawIdleMs = Number(params.idleMs);
       const idleMs = Number.isFinite(rawIdleMs) && rawIdleMs >= 0 ? rawIdleMs : 15 * 60 * 1000;
       return closeInactiveWorkers(params, idleMs);
+    }
+
+    case "worker.clearDraft": {
+      const slot = String(params.slot || "").trim();
+      const state = await loadState();
+      const info = slot ? state.slots[slot] : null;
+      if (!info || info.tabId == null) throw makeErr("NO_WORKER_TAB", `worker slot "${slot}" not found`);
+      const res = await execAdapter(info.tabId, "clearDraft", []);
+      if (res?.cleared) {
+        await updateBinding(slot, info, { draftReview: "" }).catch(() => {});
+      }
+      return { slot, tabId: info.tabId, ...res };
     }
 
     case "accounts.probe": {

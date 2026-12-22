@@ -3249,7 +3249,7 @@
     const code = composerBlock(d, box);
     const hasAttachmentChip = uploadSnapshot(d).cards.length > 0;
     if (code) return { ok: false, code, reason: code, hasAttachmentChip: hasAttachmentChip || uploads.size > 0 };
-    if (protectDraft && hasProtectedDraft(box)) return { ok: false, code: 'EDITOR_DRAFT_RETAINED' };
+    if (protectDraft && hasProtectedDraft(box)) return { ok: false, code: 'EDITOR_DRAFT_RETAINED', uqCount: queryUserQueries(d).length };
     const lbl = getBoxLabel(box);
     const { taskSelected: activeTaskToggle, chatSelected } = taskControls(d);
     if (chatSelected) return { ok: false, code: "NOT_NEON_TASK_MODE", reason: "Chat is selected" };
@@ -3309,7 +3309,7 @@
     };
   }
 
-  async function sendPrompt(rawPrompt, head, tail, beforeUqCount, deadlineUnixMs = 0, names = [], requireMode = false) {
+  async function sendPrompt(rawPrompt, head, tail, beforeUqCount, deadlineUnixMs = 0, names = [], requireMode = false, selfDraft = false) {
     const C = getContracts();
     const d = getDoc();
     const win = getWin();
@@ -3326,26 +3326,27 @@
     const initialUser = queryUserQueries(d).at(-1);
     const initialMode = C.findModeButton(d);
     const initialPath = loc.pathname;
+    const checkBox = () => Boolean(box && normalizeLines(getBoxText(box)) === expected);
+    const reuseSelfDraft = Boolean(selfDraft && checkBox());
     if (requireMode) {
       const gate = sendGate();
-      if (!gate.ok) return fail(gate.code);
+      if (!gate.ok && !(reuseSelfDraft && gate.code === 'EDITOR_DRAFT_RETAINED')) return fail(gate.code);
       if (gate.uqCount !== beforeUqCount) return fail('TURN_CHANGED');
     }
-    const checkBox = () => Boolean(box && normalizeLines(getBoxText(box)) === expected);
 
-    if (hasProtectedDraft(box)) return fail('EDITOR_DRAFT_RETAINED', {boxLen:getBoxText(box).length});
+    if (!reuseSelfDraft && hasProtectedDraft(box)) return fail('EDITOR_DRAFT_RETAINED', {boxLen:getBoxText(box).length});
     if (editorBlocked(box)) return fail('NO_TEXTBOX');
     if (typeof box.focus === "function") box.focus();
     if (findTextbox(d) !== box || editorBlocked(box) || loc.pathname !== initialPath) return fail('EDITOR_CHANGED');
     const notifyInput = (editor) => editor.dispatchEvent(new InputEvent("input", {
       bubbles: true, composed: true, inputType: "insertReplacementText", data: null,
     }));
-    let method = "execCommand";
+    let method = reuseSelfDraft ? "selfDraft" : "execCommand";
     const formField = box.matches("textarea, input");
     const initialText = normalizeLines(getBoxText(box));
     lastEdit = { method, contentEditable: Boolean(box.isContentEditable), editor: box.tagName, expectedLength: expected.length, initialLength: initialText.length };
-    if (hasProtectedDraft(box)) return fail('EDITOR_DRAFT_RETAINED', {edit:lastEdit, boxLen:initialText.length});
-    if (box.isContentEditable && initialText) {
+    if (!reuseSelfDraft && hasProtectedDraft(box)) return fail('EDITOR_DRAFT_RETAINED', {edit:lastEdit, boxLen:initialText.length});
+    if (!reuseSelfDraft && box.isContentEditable && initialText) {
       const sel = win.getSelection?.();
       if (!sel || d.activeElement !== box) return fail("EDITOR_NOT_FOCUSED", { edit: lastEdit });
       const selectDraft = () => {
@@ -3391,7 +3392,9 @@
     const observed = () => { nativeInput = true; };
     box.addEventListener("input", observed, true);
     try {
-      if (formField) {
+      if (reuseSelfDraft) {
+        notifyInput(box);
+      } else if (formField) {
         const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")?.set;
         if (setValue) setValue.call(box, expected);
         else box.value = expected;
@@ -3480,17 +3483,22 @@
     const quill = Boolean(box?.closest('.ql-editor, rich-textarea'));
     lastEdit.quill = quill;
     const motionRoot = quill && d.visibilityState === 'hidden' && box === originalBox && checkBox() ? C.composerRoot(box) : null;
-    const motion = new Map(motionRoot ? composerTransitions(box).map(a => [a,a.currentTime]) : []);
+    const motion = new Map(motionRoot ? composerTransitions(box).map(a => [a, a.currentTime]) : []);
     for (let waitTry = 0; waitTry < (quill ? 28 : 8); waitTry++) {
       await editorDelay(waitTry < 4 ? 150 : 400);
       if (expired()) return fail("EXT_TIMEOUT");
       box = findTextbox(d);
       const block = composerBlock(d, box);
       if (block && block !== "NO_TEXTBOX") return fail(block);
-      if (waitTry === 3 && motion.size && d.visibilityState === 'hidden' && box === originalBox &&
+      if (motionRoot && d.visibilityState === 'hidden' && box === originalBox && C.composerRoot(box) === motionRoot) {
+        for (const anim of composerTransitions(box)) {
+          if (!motion.has(anim)) motion.set(anim, anim.currentTime);
+        }
+      }
+      if ((waitTry === 3 || waitTry === 8 || waitTry === 16) && motion.size && d.visibilityState === 'hidden' && box === originalBox &&
           C.composerRoot(box) === motionRoot && !block && !editorBlocked(box) && checkBox() &&
           loc.pathname === initialPath && queryUserQueries(d).at(-1) === initialUser) {
-        try { lastEdit.settledAnimations = settleTransitions(box, motion); }
+        try { lastEdit.settledAnimations = (lastEdit.settledAnimations || 0) + settleTransitions(box, motion); }
         catch (_) { return fail('EDITOR_CHANGED', {edit:lastEdit}); }
         if (lastEdit.settledAnimations) {
           stableBox = previousButton = null;
@@ -3836,6 +3844,39 @@
     return {armed:true};
   }
 
+  async function clearDraft() {
+    const d = getDoc();
+    const win = getWin();
+    const box = findTextbox(d);
+    if (!box) return { cleared: false, reason: "NO_TEXTBOX" };
+    const beforeLen = getBoxText(box).length;
+    if (!beforeLen) return { cleared: true, beforeLen: 0, afterLen: 0 };
+    if (typeof box.focus === "function") box.focus();
+    if (box.matches("textarea, input")) {
+      const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")?.set;
+      if (setValue) setValue.call(box, "");
+      else box.value = "";
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
+    } else if (box.isContentEditable) {
+      const sel = win.getSelection?.();
+      if (sel) {
+        sel.selectAllChildren(box);
+        box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, composed: true, cancelable: true, inputType: "deleteContentBackward" }));
+        try { d.execCommand?.("delete", false, null); } catch (_) {}
+        if (getBoxText(box).length && typeof sel.deleteFromDocument === "function") {
+          sel.selectAllChildren(box);
+          sel.deleteFromDocument();
+        }
+      }
+      if (getBoxText(box).length) {
+        box.innerHTML = "<p><br></p>";
+      }
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
+    }
+    await editorDelay(250);
+    return { cleared: getBoxText(findTextbox(d)).length === 0, beforeLen, afterLen: getBoxText(findTextbox(d)).length };
+  }
+
   const api = {
     version: EXT_VERSION,
     EXT_VERSION,
@@ -3851,6 +3892,7 @@
     verifyUploads,
     sendGate,
     sendPrompt,
+    clearDraft,
     stopWorker,
     retractWorker,
     workerDocument,

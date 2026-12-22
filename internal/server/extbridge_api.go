@@ -42,6 +42,7 @@ var allowedExtRPCMethods = map[string]bool{
 	"windows.summary":      true,
 	"worker.open":          true,
 	"worker.close":         true,
+	"worker.clearDraft":    true,
 	"worker.closeIdle":     true,
 	"worker.send":          true,
 	"worker.poll":          true,
@@ -680,6 +681,7 @@ func (s *Server) handleExtStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleExtRPC(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		ProfileID string          `json:"profileId"`
 		Method    string          `json:"method"`
 		Params    json.RawMessage `json:"params"`
 		TimeoutMs int             `json:"timeoutMs"`
@@ -724,7 +726,13 @@ func (s *Server) handleExtRPC(w http.ResponseWriter, r *http.Request) {
 	if len(req.Params) > 0 {
 		params = req.Params
 	}
-	res, err := s.extBridge.Call(ctx, method, params)
+	var res json.RawMessage
+	var err error
+	if pid := strings.TrimSpace(req.ProfileID); pid != "" {
+		res, err = s.extBridge.CallProfile(ctx, pid, method, params)
+	} else {
+		res, err = s.extBridge.Call(ctx, method, params)
+	}
 	if err != nil {
 		writeExtBridgeError(w, err)
 		return
