@@ -1042,6 +1042,34 @@ test("Lexical paragraph with inline span preserves leading and consecutive space
   assert.deepEqual(clicks, ["click"]);
 });
 
+test("Lexical stripping U+200B zero-width spaces on paste is accepted while visible drops still fail", async () => {
+  const prompt = "terms:\u200b  license\u200b\u200b text\n  ok\ufeff";
+  const stripped = prompt.replace(/[\u200b\ufeff]/g, "");
+  const { box, send, adapter, body, el, clicks } = composer();
+  box.isContentEditable = true;
+  box.setAttribute("data-lexical-editor", "true");
+  box.addEventListener("paste", (ev) => {
+    ev.preventDefault();
+    box.innerHTML = "";
+    box.childNodes.length = 0;
+    for (const line of stripped.split("\n")) {
+      box.appendChild(el("p", { dir: "ltr" }, "", [el("span", { "data-lexical-text": "true" }, line)]));
+    }
+  });
+  send.addEventListener("click", () => {
+    body.appendChild(el("user-query", {}, "", [
+      el("div", { class: "query-text" }, "", stripped.split("\n").map((line) =>
+        el("p", { class: "query-text-line" }, line)
+      )),
+    ]));
+    box.childNodes.length = 0;
+    box.innerText = "";
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0);
+  assert.equal(sent.acknowledged, true, sent.reason);
+  assert.deepEqual(clicks, ["click"]);
+});
+
 test("re-render replaces editor and send control; only the current button can submit", async () => {
   const { adapter, box, send, clicks, body, el, area, sandbox } = composer();
   let ticks = 0;

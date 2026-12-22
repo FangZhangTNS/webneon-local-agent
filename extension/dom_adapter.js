@@ -3356,12 +3356,14 @@
     const initialUser = queryUserQueries(d).at(-1);
     const initialMode = C.findModeButton(d);
     const initialPath = loc.pathname;
-    const normalizeBox = (s) => normalizeLines(s).replace(/\u00a0/g, " ");
+    const normalizeBox = (s) => normalizeLines(s).replace(/[\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ");
     const expectedNorm = normalizeBox(expected);
     const checkBox = () => {
       if (!box) return false;
       const actual = normalizeLines(getBoxText(box));
-      return actual === expected || (actual.length === expected.length && actual.replace(/\u00a0/g, " ") === expectedNorm);
+      if (actual === expected) return true;
+      const actualNorm = normalizeBox(actual);
+      return actualNorm.length === expectedNorm.length && actualNorm === expectedNorm;
     };
     const reuseSelfDraft = Boolean(selfDraft && checkBox());
     if (requireMode) {
@@ -3672,7 +3674,9 @@
       const id = messageId(latest);
       if (latest && !before.includes(latest) && !previousIds.has(id)) {
         const rendered = getQueryText(latest).replace(/\n+$/, "");
-        const matchedQuery = rendered === expectedQuery || (rendered.length === expectedQuery.length && rendered.replace(/\u00a0/g, " ") === expectedQuery.replace(/\u00a0/g, " "));
+        const renderedNorm = normalizeBox(rendered);
+        const expectedQueryNorm = normalizeBox(expectedQuery);
+        const matchedQuery = rendered === expectedQuery || (renderedNorm.length === expectedQueryNorm.length && renderedNorm === expectedQueryNorm);
         if (matchedQuery) {
           // A same-text remount without an old anchor or a distinct stable id is ambiguous.
           const advanced = !initialUser || follows(latest, initialUser) || !samePrompt ||
