@@ -1793,7 +1793,7 @@
     const { task, chatSelected, taskSelected } = taskControls(d);
     const hasTaskToggle = Boolean(task);
     const taskReady = !chatSelected && !keepInMindButton(d) && (taskSelected || TASK_LABEL_RE.test(getBoxLabel(box)) || /\/app\/[a-zA-Z0-9_-]{8,}/.test(path));
-    const isNeon = taskReady && /Neon/i.test(mode);
+    const isNeon = taskReady && /(?:Neon|\u6c16)/i.test(mode);
 
     const promoRe =
       /\u5347\u7ea7|\u8bd5\u7528|\u8ba2\u9605|\u5f00\u901a|\u8d2d\u4e70|\u7acb\u5373\u4f53\u9a8c|\bupgrade\b|\bupsell\b|\btry\s+(?:gemini|google\s+ai)\b|\bsubscribe\b|\bget\s+(?:google\s+)?ai\b|\bget\s+gemini\b|\bexplore\s+plans?\b/i;
@@ -2882,7 +2882,7 @@
           }
           const txt = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
           const aria = String((el.getAttribute && el.getAttribute("aria-label")) || "").trim();
-          return /\bNeon\b/i.test(txt) || /\bNeon\b/i.test(aria);
+          return /(?:\bNeon\b|\u6c16)/i.test(txt) || /(?:\bNeon\b|\u6c16)/i.test(aria);
         }) || null
       );
     };
@@ -2898,7 +2898,7 @@
     };
 
     let { btn: modeBtn, txt: modeText } = readMode();
-    let isNeon = /Neon/i.test(modeText);
+    let isNeon = /(?:Neon|\u6c16)/i.test(modeText);
     let clickedModeSwitcher = false;
     let clickedNeonOption = false;
 
@@ -2936,7 +2936,7 @@
         const next = readMode();
         modeBtn = next.btn;
         modeText = next.txt;
-        isNeon = /Neon/i.test(modeText);
+        isNeon = /(?:Neon|\u6c16)/i.test(modeText);
       }
     }
 
@@ -2945,6 +2945,25 @@
     if (!modeText) {
       try {
         const rawSwitchers = C.queryAllContract("mode.switcher", d, { collectAllFallback: true }).slice(0, 4);
+        const composerBtns = [];
+        try {
+          let anc = box && box.parentElement;
+          for (let dep = 0; anc && dep < 6; dep++, anc = anc.parentElement) {
+            if (anc.matches && anc.matches('body, html, main, [role="main"]')) break;
+            const btns = anc.querySelectorAll ? [...anc.querySelectorAll('button, [role="button"], [role="combobox"], [aria-haspopup]')] : [];
+            if (btns.length >= 2) {
+              for (const b of btns.slice(0, 10)) {
+                composerBtns.push({
+                  tag: String(b.tagName || "").toLowerCase(),
+                  text: String(b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 36),
+                  aria: String((b.getAttribute && b.getAttribute("aria-label")) || "").trim().slice(0, 36),
+                  vis: C.isVisibleEl(b),
+                });
+              }
+              break;
+            }
+          }
+        } catch (_) {}
         modeDiag = {
           innerWidth: win && typeof win.innerWidth === "number" ? win.innerWidth : null,
           innerHeight: win && typeof win.innerHeight === "number" ? win.innerHeight : null,
@@ -2954,7 +2973,10 @@
             inHeader: Boolean(sw.closest && sw.closest("header")),
             hasText: Boolean(sw.textContent?.trim()),
             hasLabel: Boolean(sw.getAttribute("aria-label")),
+            text: String(sw.textContent || "").replace(/\s+/g, " ").trim().slice(0, 48),
+            aria: String((sw.getAttribute && sw.getAttribute("aria-label")) || "").trim().slice(0, 48),
           })),
+          composerButtons: composerBtns,
         };
       } catch (_) {}
     }
@@ -3244,7 +3266,7 @@
           ? C.getModeLabel(modeBtn)
           : (modeBtn.innerText || modeBtn.getAttribute("aria-label") || modeBtn.textContent || "").trim())
       : "";
-    const isNeon = /Neon/i.test(modeText);
+    const isNeon = /(?:Neon|\u6c16)/i.test(modeText);
 
     const isTaskMode =
       TASK_LABEL_RE.test(lbl) || activeTaskToggle || (hasAttachmentChip && isNeon);

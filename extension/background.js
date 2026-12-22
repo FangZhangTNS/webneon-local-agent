@@ -1684,7 +1684,7 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
       tabId = tab.id;
       tempTabId = tab.id;
     } else {
-      const win = await createBackgroundWindow(probeUrl);
+      const win = await createBackgroundWindow(probeUrl, true);
       tempWindowId = win.id;
       tabId = win.tabs?.[0]?.id;
       if (!tabId) throw makeErr("PROBE_TAB_FAILED", `failed to create probe tab for u/${slot}`);
@@ -1839,7 +1839,7 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
             verifyTabId = vt && vt.id != null ? vt.id : null;
             verifyTempTabId = verifyTabId;
           } else {
-            const vw = await createBackgroundWindow(probeUrl);
+            const vw = await createBackgroundWindow(probeUrl, true);
             verifyTempWinId = vw.id;
             verifyTabId = vw.tabs?.[0]?.id ?? null;
           }
@@ -1860,10 +1860,10 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
           };
           const ready = p => p?.isTaskMode && p.isNeon && p.layout && !p.clickedTask && !p.clickedModeSwitcher && !p.clickedNeonOption;
           let prep;
-          for (let i = 0; i < 8; i++) {
+          for (let i = 0; i < 24; i++) {
             prep = await prepare();
             if (!prep || prep.captcha || prep.signedOut || prep.quotaExhausted || prep.errorCode === "GEMINI_CAPTCHA" || ready(prep)) break;
-            if (i < 7) await sleep(600);
+            if (i < 23) await sleep(600);
           }
           if (prep?.captcha || prep?.errorCode === "GEMINI_CAPTCHA") {
             dom.captcha = true;
@@ -2296,6 +2296,12 @@ async function dispatchChecked(method, params) {
 async function runRPC(method, params) {
   const evidence = params.evidence || {};
   switch (method) {
+    case "profile.setId": {
+      const nextId = String(params.newProfileId || "").trim();
+      const saved = await setProfileId(nextId);
+      setTimeout(() => { forceReconnectWS().catch(() => {}); }, 150);
+      return { ok: true, profileId: saved };
+    }
     case "extension.reloadIdle": {
       if (!params.profileId || params.profileId !== (cachedProfileId || "default") || !params.buildId || params.buildId !== (await buildInfo()).buildId) {
         throw makeErr("EXT_PROFILE_CHANGED", "reload requires the current profile and loaded build");
@@ -2621,7 +2627,7 @@ async function runRPC(method, params) {
     case "worker.prepareNeon": {
       evidence.stage = "PREPARE";
       const slot = String(params.slot || "default").trim();
-      const maxAttempts = Number(params.maxAttempts) || 18;
+      const maxAttempts = Number(params.maxAttempts) || 36;
       const hasAuthUser =
         params.authUser !== undefined && params.authUser !== null && params.authUser !== "";
       const desiredAuthUser = hasAuthUser ? normalizeAuthUser(params.authUser, 0) : null;
@@ -3334,8 +3340,12 @@ async function runRPC(method, params) {
           scannedCount++;
           const existing = await findReusableGeminiTab(u);
           if (!existing && sharedProbeWinId == null) {
-            const win = await createBackgroundWindow("about:blank");
-            sharedProbeWinId = win.id;
+            try {
+              const win = await createBackgroundWindow("about:blank");
+              sharedProbeWinId = win.id;
+            } catch (err) {
+              if (err?.code !== "WORKER_VIEWPORT_UNAVAILABLE") throw err;
+            }
           }
 
           let res;

@@ -285,9 +285,9 @@
     ...DOM_CONTRACTS["upload.preview"].fallback,
   ].join(", ");
 
-  const MODE_LABEL_RE = /Neon|Hydrogen|Carbon|Orchestrator|\b(?:Pro|Fast|Flash|Thinking)\b|\u5feb\u901f|\u601d\u8003/i;
+  const MODE_LABEL_RE = /Neon|Helium|Hydrogen|Carbon|Orchestrator|\b(?:Pro|Fast|Flash|Thinking)\b|\u6c16|\u6c26|\u6c22|\u78b3|\u5feb\u901f|\u601d\u8003/i;
   const MODE_ICON_LIGATURE_RE =
-    /\b(?:keyboard_arrow_down|keyboard_arrow_up|expand_more|expand_less|arrow_drop_down|chevron_right|chevron_left|unfold_more|check|spark|sparkles|auto_awesome)\b/gi;
+    /(?:keyboard_arrow_down|keyboard_arrow_up|expand_more|expand_less|arrow_drop_down|chevron_right|chevron_left|unfold_more|auto_awesome)|\b(?:check|spark|sparkles)\b/gi;
 
   function getContractSelector(contractId, includeFallback) {
     const c = DOM_CONTRACTS[contractId];
@@ -556,6 +556,7 @@
 
   function cleanModeText(raw) {
     return String(raw || "")
+      .replace(/^(?:Selected\s+model\s*:\s*|\u5df2\u9009\u6a21\u578b\s*[:\uff1a]\s*)/i, "")
       .replace(MODE_ICON_LIGATURE_RE, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -643,7 +644,7 @@
       for (const el of controls) {
         if (box.contains(el) || el.contains(box) || !isVisibleEl(el) || !matchesModeLabel(el, false)) continue;
         if (el.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="option"], [role="menuitem"], [contenteditable="true"]')) continue;
-        if (/^(?:Gemini\s*)?(?:Neon|Hydrogen|Carbon|Orchestrator|Fast|Flash|Thinking|Pro|\u5feb\u901f|\u601d\u8003)$/i.test(getModeLabel(el))) return el;
+        if (/^(?:Gemini\s*)?(?:Neon|Helium|Hydrogen|Carbon|Orchestrator|Fast|Flash|Thinking|Pro|\u6c16|\u6c26|\u6c22|\u78b3|\u5feb\u901f|\u601d\u8003)$/i.test(getModeLabel(el))) return el;
       }
     }
     return null;

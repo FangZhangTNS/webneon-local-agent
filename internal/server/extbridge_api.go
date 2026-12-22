@@ -37,6 +37,7 @@ const (
 
 var allowedExtRPCMethods = map[string]bool{
 	"ping":                 true,
+	"profile.setId":        true,
 	"extension.reloadIdle": true,
 	"windows.summary":      true,
 	"worker.open":          true,
