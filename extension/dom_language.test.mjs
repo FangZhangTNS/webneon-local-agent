@@ -171,3 +171,30 @@ for (const chromeLanguage of ["en-US", "zh-CN"]) {
     });
   }
 }
+
+test("mode switcher recognizes Helium, Chinese element names, and Selected model prefix", () => {
+  const { el, body, adapter } = page("zh-CN", "zh-CN");
+  const mode = el("bard-mode-switcher", { "aria-label": "Selected model: Helium" }, "Heliumkeyboard_arrow_down");
+  const box = el("div", { role: "textbox", "aria-label": "\u63cf\u8ff0\u60a8\u7684\u4efb\u52a1" });
+  body.appendChild(el("input-area-v2", {}, "", [box, mode]));
+  assert.equal(adapter.probeGeminiTab().mode, "Helium");
+  mode.setAttribute("aria-label", "");
+  mode.innerText = "\u6c26keyboard_arrow_down";
+  assert.equal(adapter.probeGeminiTab().mode, "\u6c26");
+  mode.innerText = "\u6c16";
+  assert.equal(adapter.probeGeminiTab().isNeon, true);
+});
+
+test("minimized 0x0 viewport probe still collects non-hidden sidebar tier badges", () => {
+  const { el, body, adapter } = page("en-US", "en-US");
+  const badge = el("span", {}, "Pro");
+  badge.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+  const hiddenBadge = el("span", { hidden: true }, "Ultra");
+  const acctBtn = el("button", { "aria-label": "Google Account: user@example.com" }, "", [badge, hiddenBadge]);
+  body.appendChild(el("aside", {}, "", [acctBtn]));
+  body.appendChild(el("div", { role: "textbox", "aria-label": "Enter your task" }));
+  const probe = adapter.probeGeminiTab();
+  const texts = probe.planSignals.badgeCandidates.map((b) => b.text);
+  assert.ok(texts.includes("Pro"), `expected Pro badge in 0x0 viewport, got ${JSON.stringify(texts)}`);
+  assert.ok(!texts.includes("Ultra"), "hidden badge must still be ignored");
+});

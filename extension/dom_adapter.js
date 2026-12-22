@@ -1690,7 +1690,7 @@
     const insideMsg = (el) => C.isInsideMessage(el, true);
     const isHiddenEl = (el) => {
       if (!el || el.nodeType !== 1) return true;
-      if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
+      if (el.hidden || (el.hasAttribute && el.hasAttribute("hidden")) || el.getAttribute("aria-hidden") === "true") return true;
       try {
         const st = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(el) : null;
         if (st && (st.display === "none" || st.visibility === "hidden")) return true;
@@ -1810,7 +1810,7 @@
       if (!account.closest(sidebar) || isHiddenEl(account)) continue;
       const card = account.closest('button, a, [role="button"], [class*="account"], [class*="profile"]') || account;
       for (const label of card.querySelectorAll("span, div, small, p")) {
-        if (!label.children.length && C.isVisibleEl(label) && /^(?:Pro|Plus|Ultra)$/i.test(extractCleanText(label))) {
+        if (!label.children.length && !isHiddenEl(label) && /^(?:Pro|Plus|Ultra)$/i.test(extractCleanText(label))) {
           accountBadges.add(label);
         }
       }

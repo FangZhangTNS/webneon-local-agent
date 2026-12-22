@@ -1280,3 +1280,43 @@ test("account and conversation drift block page mutation", async () => {
     await assert.rejects(bg.dispatchRPC("worker.send", { slot: "a", prompt: "test" }), { code });
   }
 });
+
+test("silent no-window account probe preserves lone anchor window and refreshes plan after prepareNeon", async () => {
+  const { bgCtx: bg, chromeMock: chrome } = createChromeBgEnv({ wsConnects: false });
+  bg.sleep = async () => {};
+  bg.findReusableGeminiTab = async () => null;
+  const updated = [];
+  const removed = [];
+  chrome.windows.getAll = async () => [{ id: 77, type: "normal", state: "minimized", focused: false }];
+  chrome.windows.get = async () => ({ id: 77, type: "normal", state: "minimized", focused: false });
+  bg.createBackgroundWindow = async () => ({ id: 77, tabs: [{ id: 701, windowId: 77 }] });
+  chrome.tabs.get = async () => ({ id: 701, windowId: 77, status: "complete", url: "https://gemini.google.com/u/0/app" });
+  chrome.tabs.update = async (id, info) => { updated.push({ id, ...info }); return { id, ...info }; };
+  chrome.tabs.remove = async (id) => { removed.push(id); };
+  let neonPrepared = false;
+  bg.probeGeminiTabDOM = async () => {
+    if (!neonPrepared) {
+      return {
+        hydrated: true, signedIn: true, signedOut: false, layout: "input-v2",
+        email: "pro@example.com", mode: "Helium", isNeon: false,
+        plan: "unknown", planEvidence: "", url: "https://gemini.google.com/u/0/app",
+      };
+    }
+    return {
+      hydrated: true, signedIn: true, signedOut: false, layout: "input-v2",
+      email: "pro@example.com", mode: "Neon", isNeon: true,
+      plan: "pro", planEvidence: "badge:Pro", url: "https://gemini.google.com/u/0/app",
+    };
+  };
+  bg.execAdapter = async (_id, method) => {
+    assert.equal(method, "prepareNeon");
+    neonPrepared = true;
+    return { isTaskMode: true, isNeon: true, layout: "input-v2", mode: "Neon" };
+  };
+  const res = await bg.dispatchRPC("accounts.probe", { authUser: 0 });
+  assert.equal(res.isNeon, true);
+  assert.equal(res.plan, "pro");
+  assert.equal(res.planEvidence, "badge:Pro");
+  assert.deepEqual(removed, [], "lone anchor window tab must not be removed");
+  assert.deepEqual(updated, [{ id: 701, url: "about:blank" }]);
+});

@@ -1879,6 +1879,21 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
             if (prep.mode) {
               dom.mode = prep.mode;
             }
+            if (!dom.plan || dom.plan === "unknown" || !dom.email) {
+              const refreshed = await probeGeminiTabDOM(verifyTabId, { ensureHook: false }).catch(() => null);
+              if (refreshed) {
+                if (refreshed.plan && refreshed.plan !== "unknown") {
+                  dom.plan = refreshed.plan;
+                  dom.planEvidence = refreshed.planEvidence || "";
+                }
+                if (!dom.email && refreshed.email) {
+                  dom.email = refreshed.email;
+                }
+                if (!dom.displayName && refreshed.displayName) {
+                  dom.displayName = refreshed.displayName;
+                }
+              }
+            }
           }
         }
       } catch (err) {
@@ -1920,7 +1935,17 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
   } finally {
     if (!retainProbe && tabId != null && (tempWindowId != null || tempTabId != null)) {
       const current = await chrome.tabs.get(tabId).catch(() => null);
-      if (current && !isChallenge(current.url)) await chrome.tabs.remove(tabId).catch(() => {});
+      if (current && !isChallenge(current.url)) {
+        const wins = tempWindowId != null && typeof chrome.windows?.getAll === "function"
+          ? await chrome.windows.getAll({ windowTypes: ["normal"] }).catch(() => [])
+          : null;
+        if (tempWindowId != null && Array.isArray(wins) && wins.length <= 1) {
+          // Keep the lone minimized anchor window on about:blank so Chrome does not unload the profile mid-RPC.
+          await chrome.tabs.update(tabId, { url: "about:blank" }).catch(() => {});
+        } else {
+          await chrome.tabs.remove(tabId).catch(() => {});
+        }
+      }
     }
   }
 }
@@ -3334,6 +3359,7 @@ async function runRPC(method, params) {
       let stoppedReason = "completed";
       let consecutiveEmpty = 0;
       let sharedProbeWinId = null;
+      let keepAnchorWindow = false;
 
       try {
         for (let u = 0; u <= maxSlot; u++) {
@@ -3345,6 +3371,10 @@ async function runRPC(method, params) {
               sharedProbeWinId = win.id;
             } catch (err) {
               if (err?.code !== "WORKER_VIEWPORT_UNAVAILABLE") throw err;
+              const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "minimized" });
+              await requireBackgroundWindow(win.id);
+              sharedProbeWinId = win.id;
+              keepAnchorWindow = true;
             }
           }
 
@@ -3407,7 +3437,7 @@ async function runRPC(method, params) {
           accounts.push(res);
         }
       } finally {
-        if (sharedProbeWinId != null) {
+        if (sharedProbeWinId != null && !keepAnchorWindow) {
           try {
             const tabs = await chrome.tabs.query({ windowId: sharedProbeWinId });
             if (tabs.length === 1 && tabs[0].url === "about:blank") await chrome.tabs.remove(tabs[0].id);
