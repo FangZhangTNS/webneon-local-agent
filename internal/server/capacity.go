@@ -128,7 +128,7 @@ func (s *Server) reserveAccount(slot, preferred string, probeLanes int) (protoco
 	}
 	capacity := func(a protocol.WebLLMAccount) int {
 		if probeLanes > 0 {
-			if a.ID != preferred || !a.IsNeon || !protocol.IsPaidAccountPlan(a.Plan) {
+			if (preferred != "" && a.ID != preferred) || !a.IsNeon || !protocol.IsPaidAccountPlan(a.Plan) {
 				return 0
 			}
 			return probeLanes

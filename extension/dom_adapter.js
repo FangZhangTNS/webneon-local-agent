@@ -3497,6 +3497,12 @@
           continue;
         }
       }
+      if (waitTry === 6 && quill && !block && !editorBlocked(box) && checkBox() &&
+          !sendReady(findSendBtn(d, box), box) && loc.pathname === initialPath &&
+          queryUserQueries(d).at(-1) === initialUser) {
+        notifyInput(box);
+        lastEdit.notified = true;
+      }
       sendBtn = !block && !editorBlocked(box) && checkBox() ? findSendBtn(d, box) : null;
       if (quill) lastEdit.sendBlock ||= quillSendBlock(sendBtn, box);
       const ready = stableBox === box && sendReady(sendBtn, box);

@@ -443,6 +443,7 @@ type ManagedBridgeTurnOptions struct {
 	Clean             bool
 	WithAgents        *bool
 	Steer             bool
+	AllowConcurrent   bool
 	AllowDispatch     bool
 	AllowNatural      bool
 	MaxTurns          int
@@ -507,7 +508,15 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 		// A configured default URL may point to an existing conversation. Fresh
 		// presets always start from the selected account's base URL.
 		if opts.ProbeLanes > 0 || (opts.Preset != "" && !opts.Steer) || (opts.ExplicitGeminiURL != "" && opts.AccountID != "") {
-			a, target, err := s.reserveAccount(slot, opts.AccountID, opts.ProbeLanes)
+			lanes := opts.ProbeLanes
+			if lanes == 0 && opts.AllowConcurrent {
+				maxConc := s.resolveAccountPool().Snapshot(false, "").Policy.MaxConcurrentPerAccount
+				if maxConc <= 0 {
+					maxConc = protocol.DefaultPoolMaxConcurrentPerAccount
+				}
+				lanes = min(maxConc, 4)
+			}
+			a, target, err := s.reserveAccount(slot, opts.AccountID, lanes)
 			if err != nil {
 				return webLLMAccountSelection{}, err
 			}

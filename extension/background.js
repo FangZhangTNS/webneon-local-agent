@@ -3103,6 +3103,44 @@ async function runRPC(method, params) {
         } finally {
           recordTurnRequests(info, evidence);
         }
+        // Safe single-reload recovery when an occluded existing-conversation tab leaves the send button frozen
+        // without ever clicking Send (sent.triggered is strictly false, zero double-submit risk).
+        if (sent?.ok === false && !sent.triggered && (sent.reason || sent.code) === "SEND_BTN_UNAVAILABLE" && !names.length) {
+          try {
+            const curTab = await chrome.tabs.get(info.tabId).catch(() => null);
+            const curUrl = (curTab && curTab.url) || "";
+            if (/^https:\/\/gemini\.google\.com\//i.test(curUrl) && Boolean(extractChatIdFromUrl(curUrl))) {
+              await updateBinding(slot, info, { submitUnknown: false, draftReview: "" });
+              await chrome.tabs.reload(info.tabId);
+              await waitTabComplete(info.tabId, 20000);
+              await sleep(1200);
+              let retryGate = null;
+              for (let a = 0; a < 8; a++) {
+                retryGate = await checkGate();
+                if (retryGate && retryGate.ok) break;
+                if (!isTransientSendGate(retryGate) || a >= 7) break;
+                await sleep(500);
+              }
+              if (retryGate?.ok && Number(retryGate.uqCount || 0) === evidence.beforeQueries) {
+                await requireBackgroundWindow(info.windowId);
+                await guardPageAction(slot, info, params, { submitUnknown: true }, { submitUnknown: false });
+                try {
+                  checkBudget(params);
+                  turnRequests.set(info.tabId, { generation: info.generation, generationRequest: false, batchRequests: 0 });
+                  sent = await execAdapter(info.tabId, "sendPrompt", [
+                    prompt, headFp, tailFp, retryGate.uqCount, params.deadlineUnixMs || 0, names, true,
+                  ]);
+                } catch (_) {
+                  throw makeErr("SUBMIT_UNKNOWN", "submission receipt unavailable after reload retry");
+                } finally {
+                  recordTurnRequests(info, evidence);
+                }
+              }
+            }
+          } catch (retryErr) {
+            if (retryErr?.code === "SUBMIT_UNKNOWN") throw retryErr;
+          }
+        }
         evidence.boxLeft = Number(sent?.boxLeft ?? sent?.boxLen ?? 0);
         if (sent?.edit) {
           const edit = sent.edit;
