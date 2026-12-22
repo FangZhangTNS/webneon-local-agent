@@ -1431,3 +1431,22 @@ test("tool output waits for unchanged content without thinking, waiting input, o
   assert.equal(poll().state, "running");
   assert.equal(poll().msgText, msg.innerText);
 });
+
+test("blank query-text-line with Angular comment node alongside BR still matches submitted prompt", async () => {
+  const { body, el, adapter, send } = composer();
+  const prompt = "No local tools are available. Answer directly.\n\nHealth check only. Reply with exactly one line: WLA_PING_OK";
+  send.addEventListener("click", () => {
+    const blank = el("p", { class: "query-text-line" }, "", [el("br")]);
+    blank.childNodes.push({ nodeType: 8, nodeValue: "" });
+    const qt = el("div", { class: "query-text" }, "", [
+      el("p", { class: "query-text-line" }, "No local tools are available. Answer directly."),
+      blank,
+      el("p", { class: "query-text-line" }, "Health check only. Reply with exactly one line: WLA_PING_OK"),
+    ]);
+    qt.childNodes.push({ nodeType: 8, nodeValue: "" });
+    body.appendChild(el("user-query", {}, "", [qt]));
+  });
+  const res = await adapter.sendPrompt(prompt, "", "", 0);
+  assert.equal(res.ok, true);
+  assert.equal(res.acknowledged, true);
+});

@@ -319,6 +319,7 @@ type AccountLaunchProfileRequest struct {
 	ChromeProfileDir string `json:"chromeProfileDir,omitempty"`
 	Label            string `json:"label,omitempty"`
 	URL              string `json:"url,omitempty"`
+	Background       bool   `json:"background,omitempty"`
 }
 
 // AccountLaunchProfileResponse reports the launched Chrome profile details.

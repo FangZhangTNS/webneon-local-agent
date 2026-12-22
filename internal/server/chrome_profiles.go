@@ -546,8 +546,16 @@ func (s *Server) collectChromeProfiles() []protocol.ChromeProfileInfo {
 func startDetachedChromeProcess(chromeExe string, args []string) (int, error) {
 	cmd := exec.Command(chromeExe, args...)
 	if runtime.GOOS == "windows" {
+		hide := false
+		for _, a := range args {
+			if a == "--no-startup-window" {
+				hide = true
+				break
+			}
+		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP,
+			HideWindow:    hide,
 		}
 	}
 	if err := cmd.Start(); err != nil {
@@ -663,12 +671,12 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 	profileWakeMu.Unlock()
 
 	if needLaunch {
-		targetURL := buildProfileLaunchURL("", target.ProfileID)
 		var args []string
 		if target.Source == "chrome" && target.ChromeProfileDir != "" {
-			args = []string{"--profile-directory=" + target.ChromeProfileDir, targetURL}
+			// Never open a foreground URL window during automated background wake.
+			args = []string{"--profile-directory=" + target.ChromeProfileDir, "--no-startup-window"}
 		} else if target.Isolated && target.ProfileDir != "" {
-			args = []string{"--user-data-dir=" + target.ProfileDir, "--no-first-run", "--no-default-browser-check", targetURL}
+			args = []string{"--user-data-dir=" + target.ProfileDir, "--no-first-run", "--no-default-browser-check", "--no-startup-window"}
 		}
 		if len(args) > 0 {
 			if _, launchErr := launchChromeProcessFunc(chromeExe, args); launchErr != nil {
@@ -722,9 +730,18 @@ func (s *Server) handleAccountPoolLaunchProfile(w http.ResponseWriter, r *http.R
 			}
 		}
 		targetURL := buildProfileLaunchURL(req.URL, profileID)
-		args := []string{
-			"--profile-directory=" + chromeDir,
-			targetURL,
+		var args []string
+		if req.Background {
+			args = []string{
+				"--profile-directory=" + chromeDir,
+				"--no-startup-window",
+			}
+			targetURL = ""
+		} else {
+			args = []string{
+				"--profile-directory=" + chromeDir,
+				targetURL,
+			}
 		}
 		pid, launchErr := launchChromeProcessFunc(chromeExe, args)
 		if launchErr != nil {
@@ -769,7 +786,12 @@ func (s *Server) handleAccountPoolLaunchProfile(w http.ResponseWriter, r *http.R
 			args = append(args, "--load-extension="+extDir)
 		}
 	}
-	args = append(args, targetURL)
+	if req.Background {
+		args = append(args, "--no-startup-window")
+		targetURL = ""
+	} else {
+		args = append(args, targetURL)
+	}
 
 	pid, launchErr := launchChromeProcessFunc(chromeExe, args)
 	if launchErr != nil {

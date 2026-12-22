@@ -415,6 +415,7 @@ func cmdAccounts(opts globalOpts, args []string) error {
 	case "launch-profile", "launch":
 		chromeDir := fs.String("chrome-dir", "", "existing local Chrome profile directory name (e.g. \"Profile 1\")")
 		targetURL := fs.String("url", "", "initial URL to open (default: https://gemini.google.com/app?wla_profile=<id>)")
+		background := fs.Bool("background", false, "wake the Chrome profile silently with --no-startup-window (no foreground window)")
 		if err := parseArgs(fs, rest); err != nil {
 			return err
 		}
@@ -423,13 +424,14 @@ func cmdAccounts(opts globalOpts, args []string) error {
 			profileID = strings.TrimSpace(fs.Arg(0))
 		}
 		if strings.TrimSpace(*chromeDir) == "" && profileID == "" {
-			return fmt.Errorf("usage: wla accounts launch-profile <profile-id> [--url URL]  OR  wla accounts launch-profile --chrome-dir \"Profile 1\" [profile-id]")
+			return fmt.Errorf("usage: wla accounts launch-profile <profile-id> [--background] [--url URL]  OR  wla accounts launch-profile --chrome-dir \"Profile 1\" [--background] [profile-id]")
 		}
 		var res protocol.AccountLaunchProfileResponse
 		if err := doJSON(http.MethodPost, "/api/accounts/webllm/profiles/launch", protocol.AccountLaunchProfileRequest{
 			ProfileID:        profileID,
 			ChromeProfileDir: strings.TrimSpace(*chromeDir),
 			URL:              strings.TrimSpace(*targetURL),
+			Background:       *background,
 		}, &res); err != nil {
 			return err
 		}

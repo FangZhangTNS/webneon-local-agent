@@ -24,6 +24,7 @@ var (
 	edgeForeground = edgeUser.NewProc("GetForegroundWindow")
 	edgeGetPos     = edgeUser.NewProc("GetWindowPlacement")
 	edgeSetPos     = edgeUser.NewProc("SetWindowPlacement")
+	edgeSetWinPos  = edgeUser.NewProc("SetWindowPos")
 	edgeBounds     = edgeUser.NewProc("GetWindowRect")
 	edgeShow       = edgeUser.NewProc("ShowWindow")
 	edgeEnumWindow = windows.NewCallback(matchEdgeWindow)
@@ -156,6 +157,8 @@ func showWorkerEdge(ctx context.Context, tag string) error {
 		return edgeFailure()
 	}
 	edgeShow.Call(hwnd, 4) // SW_SHOWNOACTIVATE
+	// Keep the edge-render corner at the bottom of Z-order so it never rises over user windows.
+	edgeSetWinPos.Call(hwnd, 1, 0, 0, 0, 0, 0x0001|0x0002|0x0010|0x0200) // HWND_BOTTOM, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOOWNERZORDER
 	defer func() {
 		if same() && !minimized() && !focused() {
 			edgeShow.Call(hwnd, 7) // SW_SHOWMINNOACTIVE

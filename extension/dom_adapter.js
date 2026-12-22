@@ -315,11 +315,13 @@
       }
       // Browser innerText inserts paragraph margins. Serialize the same logical
       // lines used by the composer, including blank rows and leading spaces.
-      if ([...el.childNodes].every(n => n.nodeType === 1 && (n.tagName === 'P' || n.tagName === 'DIV'))) {
+      // Ignore Angular view-container comment nodes (nodeType === 8) and empty text nodes.
+      const nodes = [...el.childNodes].filter(n => n.nodeType !== 8 && !(n.nodeType === 3 && n.nodeValue === ''));
+      if (nodes.length && nodes.every(n => n.nodeType === 1 && (n.tagName === 'P' || n.tagName === 'DIV'))) {
         return [...el.children].filter(n => !n.matches(controls) && !(n.querySelector(controls) && !n.querySelector('p, br') &&
           [...n.children].every(child=>child.matches(controls)))).map(content).join('\n');
       }
-      if (el.childNodes.length===1 && el.childNodes[0].tagName==='BR') return '';
+      if (nodes.length===1 && nodes[0].nodeType===1 && nodes[0].tagName==='BR') return '';
       const parts = [];
       for (const child of el.childNodes) {
         if (child.nodeType === 3) parts.push(child.nodeValue);

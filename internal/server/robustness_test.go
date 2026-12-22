@@ -580,8 +580,21 @@ func TestEnsureProfileConnectedAutoWakesClosedChromeProfile(t *testing.T) {
 	if ok := s.ensureProfileConnected(context.Background(), "chrome-profile-1"); !ok {
 		t.Fatalf("expected ensureProfileConnected to auto-wake chrome-profile-1")
 	}
-	if !strings.Contains(strings.Join(launchedArgs, " "), "--profile-directory=Profile 1") {
-		t.Fatalf("expected --profile-directory=Profile 1 launch, got %v", launchedArgs)
+	joinedWake := strings.Join(launchedArgs, " ")
+	if !strings.Contains(joinedWake, "--profile-directory=Profile 1") || !strings.Contains(joinedWake, "--no-startup-window") || strings.Contains(joinedWake, "https://") {
+		t.Fatalf("expected silent background --no-startup-window launch without foreground URL, got %v", launchedArgs)
+	}
+
+	// Explicit background launch-profile must also stay silent with --no-startup-window.
+	launchedArgs = nil
+	rrBg := httptest.NewRecorder()
+	s.handleAccountPoolLaunchProfile(rrBg, httptest.NewRequest(http.MethodPost, "/api/accounts/webllm/profiles/launch", strings.NewReader(`{"chromeProfileDir":"Profile 1","background":true}`)))
+	if rrBg.Code != http.StatusOK {
+		t.Fatalf("background launch-profile failed: %d %s", rrBg.Code, rrBg.Body.String())
+	}
+	joinedBg := strings.Join(launchedArgs, " ")
+	if !strings.Contains(joinedBg, "--profile-directory=Profile 1") || !strings.Contains(joinedBg, "--no-startup-window") || strings.Contains(joinedBg, "https://") {
+		t.Fatalf("expected background launch-profile to pass --no-startup-window without foreground URL, got %v", launchedArgs)
 	}
 }
 
