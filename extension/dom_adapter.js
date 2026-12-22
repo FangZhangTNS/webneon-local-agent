@@ -3392,9 +3392,20 @@
     const observed = () => { nativeInput = true; };
     box.addEventListener("input", observed, true);
     try {
-      if (reuseSelfDraft) {
-        notifyInput(box);
-      } else if (formField) {
+    if (reuseSelfDraft) {
+      // Reloaded Quill restores saved draft text synchronously into DOM, but Angular's submit
+      // state can stay out of sync unless a real collapsed caret edit touches Quill's model.
+      const sel = win.getSelection?.();
+      if (box.isContentEditable && sel && d.activeElement === box && typeof d.execCommand === 'function') {
+        sel.selectAllChildren(box);
+        sel.collapseToEnd();
+        try {
+          d.execCommand("insertText", false, " ");
+          d.execCommand("delete", false, null);
+        } catch (_) {}
+      }
+      notifyInput(box);
+    } else if (formField) {
         const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")?.set;
         if (setValue) setValue.call(box, expected);
         else box.value = expected;
@@ -3526,7 +3537,15 @@
         mismatchAt: Array.from(expected).findIndex((c, i) => c !== actual[i]) });
     }
     if (!sendBtn) return fail("SEND_BTN_UNAVAILABLE", { method, hasBtn: Boolean(findSendBtn(d, box)), edit:lastEdit, boxLen:getBoxText(box).length });
-    const useEnter = quill && lastEdit.nativeQuill && !lastEdit.fallback && d.visibilityState === 'hidden';
+    const useEnter = quill && (lastEdit.nativeQuill || reuseSelfDraft) && !lastEdit.fallback && d.visibilityState === 'hidden';
+    if (useEnter && reuseSelfDraft && box.isContentEditable) {
+      box.focus();
+      const sel = win.getSelection?.();
+      if (sel) {
+        sel.selectAllChildren(box);
+        sel.collapseToEnd();
+      }
+    }
     if (!useEnter && quill && d.visibilityState === 'hidden' && d.activeElement === box && box.isContentEditable) {
       if (loc.pathname !== initialPath || queryUserQueries(d).at(-1) !== initialUser) return fail('TURN_CHANGED');
       try { sendBtn.focus({preventScroll:true}); } catch (_) {}
