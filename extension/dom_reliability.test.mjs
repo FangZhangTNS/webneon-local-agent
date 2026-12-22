@@ -984,6 +984,26 @@ test("identical ends and lengths cannot hide changed middle text or indentation"
   }
 });
 
+test("Lexical contenteditable NBSP encoding of consecutive spaces is accepted without INJECT_INCOMPLETE", async () => {
+  const prompt = 'results: {"stdout":"a  b   c\\nd  e"}';
+  const { box, send, adapter, body, el, clicks } = composer();
+  box.isContentEditable = true;
+  box.setAttribute("data-lexical-editor", "true");
+  box.addEventListener("paste", (ev) => {
+    ev.preventDefault();
+    box.innerText = prompt.replace(/  /g, " \u00a0");
+  });
+  send.addEventListener("click", () => {
+    body.appendChild(el("user-query", {}, "", [
+      el("div", { class: "query-text" }, prompt.replace(/  /g, " \u00a0")),
+    ]));
+    box.innerText = "";
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0);
+  assert.equal(sent.acknowledged, true, sent.reason);
+  assert.deepEqual(clicks, ["click"]);
+});
+
 test("re-render replaces editor and send control; only the current button can submit", async () => {
   const { adapter, box, send, clicks, body, el, area, sandbox } = composer();
   let ticks = 0;
