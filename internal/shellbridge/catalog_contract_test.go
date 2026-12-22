@@ -179,3 +179,54 @@ func TestBatchValidationBeforeAnyWrite(t *testing.T) {
 		t.Fatal("write before validation or receipt")
 	}
 }
+
+func TestReadOnlyStepTimeoutIsNonFatalAndSearchSkipsBinaryExts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "audio.wav"), []byte("MATCH_IN_WAV\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("MATCH_IN_TXT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ws.searchPage(t.Context(), Command{Pattern: "MATCH_IN_"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, _ := res["hits"].([]map[string]any)
+	if len(hits) != 1 || hits[0]["path"] != "notes.txt" {
+		t.Fatalf("expected only notes.txt hit (skipping .wav), got %+v", hits)
+	}
+
+	// Simulate an already-expired read-only step timeout while the parent job context is still alive.
+	r := NewRunner(nil, ws, RoomHooks{})
+	expiredStepCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	opCtx := context.WithValue(expiredStepCtx, readStepParentCtxKey{}, t.Context())
+	out := r.runOp(opCtx, "slot", RunConfig{}, "sandbox", nil, Command{Op: "search", Pattern: "MATCH"}, 1, 1)
+	if out.OK || out.fatal != nil || out.ErrorCode != "TOOL_TIMEOUT" {
+		t.Fatalf("expected non-fatal TOOL_TIMEOUT on pre-expired read step, got %+v", out)
+	}
+
+	// Simulate mid-execution read-only step timeout: must return non-fatal TOOL_TIMEOUT and failed (not unknown) receipt.
+	var receipts []string
+	stepCtx, stepCancel := context.WithCancel(t.Context())
+	wrapped := context.WithValue(stepCtx, readStepParentCtxKey{}, t.Context())
+	cfg2 := RunConfig{OnOperation: func(_, _ int, _, _, status string) error {
+		receipts = append(receipts, status)
+		if status == "started" {
+			stepCancel()
+		}
+		return nil
+	}}
+	out2 := r.runOp(wrapped, "slot", cfg2, "sandbox", nil, Command{Op: "search", Pattern: "MATCH"}, 1, 1)
+	if out2.OK || out2.fatal != nil || out2.ErrorCode != "TOOL_TIMEOUT" {
+		t.Fatalf("expected non-fatal TOOL_TIMEOUT on mid-execution read step, got %+v", out2)
+	}
+	if strings.Join(receipts, ",") != "started,failed" {
+		t.Fatalf("expected started,failed receipts (not unknown), got %v", receipts)
+	}
+}

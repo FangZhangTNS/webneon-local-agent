@@ -166,8 +166,13 @@ func (r *Runner) upload(ctx context.Context, slot, filename string, raw []byte) 
 	return up, nil
 }
 
+type readStepParentCtxKey struct{}
+
 func (r *Runner) runOp(ctx context.Context, slot string, cfg RunConfig, mode string, shell *ShellSession, cmd Command, turn, index int) (result OpResult) {
 	if err := budgetErr(ctx); err != nil {
+		if parentCtx, ok := ctx.Value(readStepParentCtxKey{}).(context.Context); ok && parentCtx != nil && budgetErr(parentCtx) == nil {
+			return OpResult{Op: cmd.Op, ErrorCode: "TOOL_TIMEOUT", Error: "read-only tool timed out; narrow path or pattern and retry"}
+		}
 		return OpResult{Op: cmd.Op, ErrorCode: "CANCELED", Error: err.Error(), fatal: err}
 	}
 	start := time.Now()
@@ -192,10 +197,16 @@ func (r *Runner) runOp(ctx context.Context, slot string, cfg RunConfig, mode str
 	defer func() {
 		phase := "tool_complete"
 		if err := budgetErr(ctx); err != nil && result.fatal == nil {
-			result.OK, result.fatal = false, err
-			result.ErrorCode, result.Error = "OP_INTERRUPTED", err.Error()
+			if parentCtx, ok := ctx.Value(readStepParentCtxKey{}).(context.Context); ok && parentCtx != nil && budgetErr(parentCtx) == nil {
+				result.OK = false
+				result.ErrorCode = "TOOL_TIMEOUT"
+				result.Error = "read-only tool timed out; narrow path or pattern and retry"
+			} else {
+				result.OK, result.fatal = false, err
+				result.ErrorCode, result.Error = "OP_INTERRUPTED", err.Error()
+			}
 		}
-		if ctx.Err() != nil || result.Op == "" || result.ErrorCode == "UPLOAD_UNKNOWN" || result.ErrorCode == "OP_INTERRUPTED" {
+		if result.ErrorCode != "TOOL_TIMEOUT" && (ctx.Err() != nil || result.Op == "" || result.ErrorCode == "UPLOAD_UNKNOWN" || result.ErrorCode == "OP_INTERRUPTED") {
 			phase = "tool_unknown"
 		}
 		if cfg.OnOperation != nil {

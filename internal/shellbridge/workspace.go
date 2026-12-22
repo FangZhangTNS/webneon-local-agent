@@ -45,6 +45,18 @@ var searchSkipDirs = map[string]bool{
 	".ruff_cache":  true,
 }
 
+var searchSkipExts = map[string]bool{
+	".wav": true, ".flac": true, ".mp3": true, ".ogg": true, ".m4a": true, ".aac": true,
+	".mp4": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true,
+	".mid": true, ".midi": true, ".riff": true, ".briff": true, ".cpr": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true, ".bmp": true, ".ico": true,
+	".pdf": true, ".zip": true, ".tar": true, ".gz": true, ".bz2": true, ".xz": true, ".7z": true, ".rar": true,
+	".sqlite": true, ".sqlite3": true, ".db": true, ".db-wal": true, ".db-shm": true,
+	".pyc": true, ".pyo": true, ".exe": true, ".dll": true, ".so": true, ".dylib": true, ".pyd": true, ".wasm": true,
+	".ttf": true, ".otf": true, ".woff": true, ".woff2": true,
+	".bin": true, ".dat": true, ".npy": true, ".npz": true, ".pt": true, ".pth": true, ".onnx": true, ".safetensors": true, ".ckpt": true,
+}
+
 // Workspace enforces a strict workspace root jail for WebLLM bridge file operations.
 // It intentionally exposes simple workspace file operations only — never a local shell.
 type Workspace struct {
@@ -457,6 +469,9 @@ func (w *Workspace) searchPage(ctx context.Context, c Command) (map[string]any, 
 			return nil
 		}
 		if !d.Type().IsRegular() || isProtectedSegment(d.Name()) {
+			return nil
+		}
+		if searchSkipExts[strings.ToLower(filepath.Ext(d.Name()))] {
 			return nil
 		}
 		if info, err := d.Info(); err != nil || info.Size() > MaxSearchFileSz {

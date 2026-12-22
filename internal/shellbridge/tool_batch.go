@@ -214,7 +214,9 @@ func (r *Runner) runBatch(ctx context.Context, slot string, cfg RunConfig, mode 
 		}
 		opCtx := ctx
 		limit := cfg.StepTimeout
+		isReadOnly := false
 		if d, _ := DescribeTool(c.Op); d.TimeoutSeconds > 0 && d.Permission == "read" {
+			isReadOnly = true
 			readLimit := time.Duration(d.TimeoutSeconds) * time.Second
 			if limit <= 0 || limit > readLimit {
 				limit = readLimit
@@ -224,6 +226,9 @@ func (r *Runner) runBatch(ctx context.Context, slot string, cfg RunConfig, mode 
 			var cancel context.CancelFunc
 			opCtx, cancel = context.WithTimeout(ctx, limit)
 			defer cancel()
+			if isReadOnly {
+				opCtx = context.WithValue(opCtx, readStepParentCtxKey{}, ctx)
+			}
 		}
 		localCfg := cfg
 		if record := cfg.OnOperation; record != nil {
