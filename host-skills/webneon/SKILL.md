@@ -29,7 +29,7 @@ $profileId = $r.data.profileId
 [pscustomobject]$r.data | Select-Object accountId,profileId
 ```
 
-Confirm both IDs. Keep the same preset and `--account` through readiness, preview and submission. Stop on login, verification, quota or permission errors. Never switch accounts, models or policy to bypass a failure.
+Confirm both IDs. Keep the same preset and `--account` through readiness, preview and submission. Total concurrent capacity equals healthy eligible paid accounts multiplied by `maxConcurrentPerAccount` (default 4 per account; single-account concurrency up to that limit is enabled by default). Offline Pro profiles can be woken silently via `wla accounts wake <id|--all-pro>` or automatically on dispatch when demand exceeds online capacity. Stop on login, verification (`GEMINI_CAPTCHA`), quota or permission errors. Never switch accounts, models or policy to bypass a failure.
 
 ## One bounded task
 

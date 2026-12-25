@@ -50,6 +50,7 @@ type bridgeRunRequest struct {
 	DeadlineUnixMs  int64    `json:"deadlineUnixMs,omitempty"`
 	Ephemeral       bool     `json:"ephemeral,omitempty"`
 	AllowConcurrent bool     `json:"allowConcurrent,omitempty"`
+	SerialAccount   bool     `json:"serialAccount,omitempty"`
 	ProbeLanes      int      `json:"probeLanes,omitempty"`
 	WaitSlotSec     int      `json:"waitSlotSec,omitempty"`
 	AllowDispatch   *bool    `json:"allowDispatch,omitempty"`
@@ -222,10 +223,10 @@ func (s *Server) executeBridgeRunRequest(w http.ResponseWriter, r *http.Request,
 		waitUntil = time.Now().Add(time.Duration(req.WaitSlotSec) * time.Second)
 	}
 	waitForSlot := func() error {
-		if useProvider || req.AllowConcurrent || (strings.TrimSpace(req.GeminiURL) != "" && strings.TrimSpace(req.ResumedFrom) == "") {
+		if useProvider || (req.AllowConcurrent && !req.SerialAccount) || (strings.TrimSpace(req.GeminiURL) != "" && strings.TrimSpace(req.ResumedFrom) == "") {
 			return bridgeContextErr(ctx)
 		}
-		busyMsg := s.checkAccountConcurrencyConflict(strings.TrimSpace(req.AccountID), room, actor)
+		busyMsg := s.checkAccountConcurrencyConflictWithMode(strings.TrimSpace(req.AccountID), room, actor, req.SerialAccount)
 		if busyMsg != "" && req.WaitSlotSec > 0 {
 			for busyMsg != "" && time.Now().Before(waitUntil) {
 				select {
@@ -233,7 +234,7 @@ func (s *Server) executeBridgeRunRequest(w http.ResponseWriter, r *http.Request,
 					return ctx.Err()
 				case <-time.After(min(time.Second, time.Until(waitUntil))):
 				}
-				busyMsg = s.checkAccountConcurrencyConflict(strings.TrimSpace(req.AccountID), room, actor)
+				busyMsg = s.checkAccountConcurrencyConflictWithMode(strings.TrimSpace(req.AccountID), room, actor, req.SerialAccount)
 			}
 		}
 		if busyMsg != "" {
@@ -620,6 +621,10 @@ func (s *Server) executeBridgeRunRequest(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) checkAccountConcurrencyConflict(explicitAccountID, room, actor string) string {
+	return s.checkAccountConcurrencyConflictWithMode(explicitAccountID, room, actor, false)
+}
+
+func (s *Server) checkAccountConcurrencyConflictWithMode(explicitAccountID, room, actor string, serialAccount bool) string {
 	if s.workers == nil {
 		return ""
 	}
@@ -657,6 +662,9 @@ func (s *Server) checkAccountConcurrencyConflict(explicitAccountID, room, actor 
 	if maxConc > protocol.MaxPoolConcurrentPerAccount {
 		maxConc = protocol.MaxPoolConcurrentPerAccount
 	}
+	if serialAccount {
+		maxConc = 1
+	}
 
 	br := s.resolveAccountExtBridge()
 	hasProfileList := br != nil && len(br.Status().Profiles) > 0
@@ -665,7 +673,7 @@ func (s *Server) checkAccountConcurrencyConflict(explicitAccountID, room, actor 
 	if targetID == "" {
 		if snap.Policy.Strategy == protocol.PoolStrategyLeastBusy {
 			// In least_busy mode, only conflict when EVERY healthy connected eligible paid account
-			// has already reached maxConcurrentPerAccount.
+			// has already reached maxConc AND no wakeable offline Pro profile can expand capacity.
 			hasCapacityPaid := false
 			for _, a := range snap.Accounts {
 				if !a.Enabled || a.Status == protocol.AccountStatusDisabled || a.Status == protocol.AccountStatusCooldown || a.Status == protocol.AccountStatusExhausted || a.Status == protocol.AccountStatusNeedsLogin {
@@ -686,6 +694,9 @@ func (s *Server) checkAccountConcurrencyConflict(explicitAccountID, room, actor 
 				}
 			}
 			if hasCapacityPaid {
+				return ""
+			}
+			if len(s.wakeableOfflineProAccounts()) > 0 {
 				return ""
 			}
 		} else {
@@ -728,7 +739,7 @@ func (s *Server) checkAccountConcurrencyConflict(explicitAccountID, room, actor 
 			idleAlts = append(idleAlts, a.ID)
 		}
 	}
-	hint := "check `wla ps` or pass `--wait-slot 15m` to queue; `--allow-concurrent` cannot exceed verified capacity"
+	hint := "check `wla ps` or pass `--wait-slot 15m` to queue; `--allow-concurrent` cannot exceed policy maxConcurrentPerAccount"
 	if len(idleAlts) > 0 {
 		hint = fmt.Sprintf("for a new task check `--account %s`; %s", idleAlts[0], hint)
 	}
@@ -750,6 +761,7 @@ func (s *Server) handleBridgeJobResume(w http.ResponseWriter, r *http.Request) {
 		OutReport       string `json:"outReport,omitempty"`
 		AccountID       string `json:"accountId,omitempty"`
 		AllowConcurrent bool   `json:"allowConcurrent,omitempty"`
+		SerialAccount   bool   `json:"serialAccount,omitempty"`
 		StepTimeoutSec  int    `json:"stepTimeoutSec,omitempty"`
 		IdleTimeoutSec  int    `json:"idleTimeoutSec,omitempty"`
 	}
@@ -868,6 +880,7 @@ func (s *Server) handleBridgeJobResume(w http.ResponseWriter, r *http.Request) {
 		Async:           asyncMode,
 		Ephemeral:       orig.Ephemeral,
 		AllowConcurrent: req.AllowConcurrent,
+		SerialAccount:   req.SerialAccount,
 		MaxTurns:        maxTurns,
 		StepTimeoutSec:  stepTimeout,
 		IdleTimeoutSec:  idleTimeout,

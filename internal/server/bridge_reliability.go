@@ -41,10 +41,13 @@ func retainWorker(err error) bool {
 // Close only the generation opened by this run, on its original profile.
 type bridgeWorker struct {
 	accountExtBridge
-	jobs       *bridgeJobManager
-	jobID      string
-	opened     atomic.Bool
-	generation atomic.Int64
+	jobs          *bridgeJobManager
+	jobID         string
+	maxConcurrent int
+	ephemeral     bool
+	activeSlots   func() []string
+	opened        atomic.Bool
+	generation    atomic.Int64
 }
 
 func (b *bridgeWorker) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
@@ -57,6 +60,24 @@ func (b *bridgeWorker) Call(ctx context.Context, method string, params any) (jso
 			return nil, &extbridge.RPCError{Code: "SLOT_CHANGED", Message: "worker no longer available"}
 		}
 		params = map[string]any{"slot": p["slot"], "generation": generation}
+	}
+	if method == "worker.open" && (b.maxConcurrent > 0 || b.activeSlots != nil || b.ephemeral) {
+		if p, ok := params.(map[string]any); ok {
+			cloned := make(map[string]any, len(p)+3)
+			for k, v := range p {
+				cloned[k] = v
+			}
+			if b.maxConcurrent > 0 {
+				cloned["maxConcurrentPerAccount"] = b.maxConcurrent
+			}
+			if b.ephemeral {
+				cloned["ephemeral"] = true
+			}
+			if b.activeSlots != nil {
+				cloned["activeSlots"] = b.activeSlots()
+			}
+			params = cloned
+		}
 	}
 	raw, err := b.accountExtBridge.Call(ctx, method, params)
 	if err == nil && method == "worker.open" {

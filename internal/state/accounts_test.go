@@ -114,8 +114,8 @@ func TestAccountPoolManualSwitchingAndConcurrencyLimit(t *testing.T) {
 	if _, err := pool.UpdatePolicy(protocol.AccountPolicyUpdateRequest{AutoFailover: acctBoolPtr(true)}); err == nil || !strings.Contains(err.Error(), "AUTO_FAILOVER_DISABLED") {
 		t.Fatalf("expected AUTO_FAILOVER_DISABLED, got %v", err)
 	}
-	if _, err := pool.UpdatePolicy(protocol.AccountPolicyUpdateRequest{MaxConcurrentPerAccount: acctIntPtr(5)}); err == nil || !strings.Contains(err.Error(), "INVALID_CONCURRENCY") {
-		t.Fatalf("expected INVALID_CONCURRENCY above 4, got %v", err)
+	if _, err := pool.UpdatePolicy(protocol.AccountPolicyUpdateRequest{MaxConcurrentPerAccount: acctIntPtr(protocol.MaxPoolConcurrentPerAccount + 1)}); err == nil || !strings.Contains(err.Error(), "INVALID_CONCURRENCY") {
+		t.Fatalf("expected INVALID_CONCURRENCY above %d, got %v", protocol.MaxPoolConcurrentPerAccount, err)
 	}
 
 	// Default concurrency limit is 4 on the manually active account (acct-u0).

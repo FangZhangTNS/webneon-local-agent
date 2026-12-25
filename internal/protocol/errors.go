@@ -89,6 +89,14 @@ func ErrExtNotConnected(detail string) *DomainError {
 	return NewDomainError("EXT_NOT_CONNECTED", http.StatusServiceUnavailable, true, AccountActionNone, msg, nil)
 }
 
+func ErrExtProfileNotConnected(detail string) *DomainError {
+	msg := strings.TrimSpace(detail)
+	if msg == "" {
+		msg = "target Chrome profile is offline; run `wla accounts wake` or open the profile in Chrome"
+	}
+	return NewDomainError("EXT_PROFILE_NOT_CONNECTED", http.StatusServiceUnavailable, true, AccountActionNone, msg, nil)
+}
+
 func ErrNotNeon(detail string) *DomainError {
 	msg := strings.TrimSpace(detail)
 	if msg == "" {

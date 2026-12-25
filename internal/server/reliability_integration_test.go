@@ -381,31 +381,30 @@ func TestAsyncDeadlineReleasesWorkerAndPreservesReceipt(t *testing.T) {
 	t.Fatal("server did not enforce the cutoff")
 }
 
-func TestCapacityRequiresCompleteMatchedWorkloads(t *testing.T) {
-	l := profileLimits{profiles: map[string]extbridge.ConnectedProfile{"p": {BrowserVersion: "v1", BuildID: "ext", BuildVerified: true}}, serverBuild: "server", verifiedAt: "now"}
-	a := protocol.WebLLMAccount{ID: "acct", ProfileID: "p", Plan: "pro", Layout: "inline", IsNeon: true}
-	var rows []map[string]any
-	for _, load := range []string{"echo44", "echo3704", "echo4000", "mp3", "midi-mp3", "read3"} {
-		rows = append(rows, map[string]any{"config": map[string]any{"accountId": "acct", "profileId": "p", "plan": "pro", "layout": "inline", "buildId": "server", "extensionBuildId": "ext", "browserVersion": "v1", "probeSha256": strings.Repeat("a", 64)}, "suite": "gradient", "load": load, "topology": "4x2", "cohort": strings.Repeat("a", 64), "admitted": 20, "firstSuccess": 19, "completedWaves": 3, "releaseEligible": true, "peakInFlight": 8})
-		data, _ := json.Marshal(map[string]any{"cumulative": rows})
-		if err := json.Unmarshal(data, &l.report); err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) < 6 && l.limit(a) != 1 {
-			t.Fatal("partial evidence upgraded capacity")
-		}
+func TestCapacityFollowsPolicyAndSafetyGates(t *testing.T) {
+	l := profileLimits{
+		profiles: map[string]extbridge.ConnectedProfile{
+			"p": {BrowserVersion: "v1", BuildID: "ext", BuildVerified: true},
+		},
+		maxConc: 4,
 	}
-	if l.limit(a) != 2 {
-		t.Fatal("valid release not recognized")
+	a := protocol.WebLLMAccount{ID: "acct", ProfileID: "p", Plan: "pro", Layout: "inline", IsNeon: true, Enabled: true, Status: protocol.AccountStatusReady}
+	if got := l.limit(a); got != 4 {
+		t.Fatalf("expected policy maxConc=4 for verified healthy account, got %d", got)
 	}
-	a.Layout = "changed"
-	if l.limit(a) != 1 {
-		t.Fatal("reused evidence after layout change")
+	a.BindingError = "AUTH_USER_MISMATCH"
+	if got := l.limit(a); got != 0 {
+		t.Fatalf("expected 0 capacity with BindingError, got %d", got)
 	}
-	a.Layout = "inline"
-	l.serverBuild = "different"
-	if l.limit(a) != 1 {
-		t.Fatal("reused stale release evidence")
+	a.BindingError = ""
+	a.VerificationRequired = true
+	if got := l.limit(a); got != 0 {
+		t.Fatalf("expected 0 capacity when verification is required, got %d", got)
+	}
+	a.VerificationRequired = false
+	l.profiles["p"] = extbridge.ConnectedProfile{BrowserVersion: "v1", BuildID: "ext", BuildVerified: false}
+	if got := l.limit(a); got != 0 {
+		t.Fatalf("expected 0 capacity when build is unverified, got %d", got)
 	}
 }
 
@@ -422,7 +421,7 @@ func TestProfileReservationIsAtomicAcrossAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 12; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -433,11 +432,12 @@ func TestProfileReservationIsAtomicAcrossAccounts(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	if count := pool.Snapshot(true, "").Stats.ActiveWorkers; count != 1 {
-		t.Fatalf("reserved %d without multi-lane capacity evidence", count)
+	// 2 accounts x default maxConcurrentPerAccount (4) = 8 active reservations; remaining 4 rejected with ACCOUNT_AT_CAPACITY.
+	if count := pool.Snapshot(true, "").Stats.ActiveWorkers; count != 8 {
+		t.Fatalf("expected 8 reservations across 2 accounts (4 each), got %d", count)
 	}
-	if _, err := pool.ReserveWorker("trial", "acct-u1", nil, func(protocol.WebLLMAccount) int { return 4 }); err == nil {
-		t.Fatal("a trial must not raise the shared limit of an existing production lease")
+	if _, err := pool.ReserveWorker("overflow", "acct-u1", nil, func(protocol.WebLLMAccount) int { return 8 }); err == nil {
+		t.Fatal("a trial must not exceed the existing lease limit of an active account")
 	}
 }
 

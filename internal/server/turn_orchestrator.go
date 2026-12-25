@@ -63,7 +63,9 @@ func normalizeWebLLMError(err error) (normalized error) {
 		return protocol.ErrQuotaExhausted(raw)
 	case strings.Contains(low, "gemini_captcha") || strings.Contains(low, "google.com/sorry"):
 		return protocol.ErrGeminiCaptcha(raw)
-	case strings.Contains(low, "ext_profile_not_connected") || strings.Contains(low, "ext_not_connected") || strings.Contains(low, "extension bridge not connected"):
+	case strings.Contains(low, "ext_profile_not_connected"):
+		return protocol.ErrExtProfileNotConnected(raw)
+	case strings.Contains(low, "ext_not_connected") || strings.Contains(low, "extension bridge not connected"):
 		return protocol.ErrExtNotConnected(raw)
 	case strings.Contains(low, "no_paid_account"):
 		return protocol.ErrNoPaidAccount(raw)
@@ -134,6 +136,16 @@ func (o *TurnOrchestrator) SelectStickyAccountWithPreference(
 	stickyEnabled bool,
 	explicitAccountID string,
 ) (webLLMAccountSelection, error) {
+	return o.SelectStickyAccountWithPreferenceContext(context.Background(), slot, preRec, stickyEnabled, explicitAccountID)
+}
+
+func (o *TurnOrchestrator) SelectStickyAccountWithPreferenceContext(
+	ctx context.Context,
+	slot string,
+	preRec *state.WebLLMSessionRecord,
+	stickyEnabled bool,
+	explicitAccountID string,
+) (webLLMAccountSelection, error) {
 	s := o.s
 	if envURL := strings.TrimSpace(os.Getenv("WLA_TARGET_URL")); envURL != "" && strings.TrimSpace(explicitAccountID) == "" {
 		return s.reserveURL(slot, envURL)
@@ -141,7 +153,7 @@ func (o *TurnOrchestrator) SelectStickyAccountWithPreference(
 
 	explicitAccountID = strings.TrimSpace(explicitAccountID)
 	if explicitAccountID != "" {
-		acct, acctURL, selErr := s.selectWebLLMAccountForSlot(slot, explicitAccountID)
+		acct, acctURL, selErr := s.reserveAccountWithWake(ctx, slot, explicitAccountID, 0)
 		if selErr != nil {
 			if de, ok := protocol.AsDomainError(selErr); ok {
 				return webLLMAccountSelection{}, de
@@ -172,7 +184,7 @@ func (o *TurnOrchestrator) SelectStickyAccountWithPreference(
 		}
 	}
 
-	acct, acctURL, selErr := s.selectWebLLMAccountForSlot(slot, preferredAcctID)
+	acct, acctURL, selErr := s.reserveAccountWithWake(ctx, slot, preferredAcctID, 0)
 	if selErr == nil {
 		profID := strings.TrimSpace(acct.ProfileID)
 		if profID == "" {
@@ -474,7 +486,10 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 		return shellbridge.RunResult{}, protocol.ErrTurnInProgress("")
 	}
 	br := s.resolveAccountExtBridge()
-	if br == nil || !br.Status().Connected {
+	if br == nil {
+		return shellbridge.RunResult{}, protocol.ErrExtNotConnected("")
+	}
+	if !br.Status().Connected && len(s.wakeableOfflineProAccounts()) == 0 {
 		return shellbridge.RunResult{}, protocol.ErrExtNotConnected("")
 	}
 	ws := opts.Workspace
@@ -509,14 +524,7 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 		// presets always start from the selected account's base URL.
 		if opts.ProbeLanes > 0 || (opts.Preset != "" && !opts.Steer) || (opts.ExplicitGeminiURL != "" && opts.AccountID != "") {
 			lanes := opts.ProbeLanes
-			if lanes == 0 && opts.AllowConcurrent {
-				maxConc := s.resolveAccountPool().Snapshot(false, "").Policy.MaxConcurrentPerAccount
-				if maxConc <= 0 {
-					maxConc = protocol.DefaultPoolMaxConcurrentPerAccount
-				}
-				lanes = min(maxConc, 4)
-			}
-			a, target, err := s.reserveAccount(slot, opts.AccountID, lanes)
+			a, target, err := s.reserveAccountWithWake(ctx, slot, opts.AccountID, lanes)
 			if err != nil {
 				return webLLMAccountSelection{}, err
 			}
@@ -536,7 +544,7 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 		} else if explicitURL := strings.TrimSpace(opts.ExplicitGeminiURL); explicitURL != "" {
 			return s.reserveURL(slot, explicitURL)
 		}
-		return o.SelectStickyAccountWithPreference(slot, preRec, opts.Steer, opts.AccountID)
+		return o.SelectStickyAccountWithPreferenceContext(ctx, slot, preRec, opts.Steer, opts.AccountID)
 	}
 	sel, selErr := selectAccount()
 	queued := false
@@ -681,7 +689,34 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 	if err := bridgeContextErr(runCtx); err != nil {
 		return shellbridge.RunResult{}, err
 	}
-	worker := &bridgeWorker{accountExtBridge: scopedBR, jobs: s.jobs, jobID: opts.JobID}
+	maxConc := s.resolveAccountPool().Policy().MaxConcurrentPerAccount
+	if maxConc <= 0 {
+		maxConc = protocol.DefaultPoolMaxConcurrentPerAccount
+	}
+	targetProfile := nonEmptyStr(sel.ProfileID, "default")
+	worker := &bridgeWorker{
+		accountExtBridge: scopedBR,
+		jobs:             s.jobs,
+		jobID:            opts.JobID,
+		maxConcurrent:    maxConc,
+		ephemeral:        opts.Ephemeral,
+		activeSlots: func() []string {
+			if s.workers == nil {
+				return nil
+			}
+			var live []string
+			for _, w := range s.workers.List() {
+				if w.Slot == "" {
+					continue
+				}
+				wp := nonEmptyStr(w.ProfileID, "default")
+				if strings.EqualFold(wp, targetProfile) {
+					live = append(live, w.Slot)
+				}
+			}
+			return live
+		},
+	}
 	var runErr error
 	if opts.Ephemeral {
 		defer func() {

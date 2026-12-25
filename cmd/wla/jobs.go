@@ -652,7 +652,8 @@ func cmdJobsResume(opts globalOpts, args []string) error {
 	maxTurns := fs.Int("max-turns", 0, "optional max turns override")
 	outReport := fs.String("out-report", "", "optional report output path override (defaults to original job's --out-report)")
 	accountFlag := fs.String("account", "", "optional account slot override")
-	allowConcurrent := fs.Bool("allow-concurrent", false, "allow concurrent tabs on the same account")
+	allowConcurrent := fs.Bool("allow-concurrent", false, "legacy compatibility flag (concurrency up to maxConcurrentPerAccount is now enabled by default)")
+	serialAccount := fs.Bool("serial-account", false, "serialize runs on the same account (limit target account to 1 active worker)")
 	stepTimeout := fs.String("step-timeout", "", "optional per-@@SH command timeout override (e.g. 45s)")
 	idleTimeout := fs.String("idle-timeout", "", "optional silent @@SH idle timeout override (e.g. 30s)")
 	if err := parseArgs(fs, args); err != nil {
@@ -688,7 +689,7 @@ func cmdJobsResume(opts globalOpts, args []string) error {
 		return err
 	}
 	var res map[string]any
-	if err := postTurn(opts, cli, "/api/bridge/jobs/resume", map[string]any{
+	payload := map[string]any{
 		"id":              jobID,
 		"prompt":          prompt,
 		"async":           true,
@@ -698,7 +699,11 @@ func cmdJobsResume(opts globalOpts, args []string) error {
 		"allowConcurrent": *allowConcurrent,
 		"stepTimeoutSec":  parseTimeoutSecondsFlag(*stepTimeout),
 		"idleTimeoutSec":  parseTimeoutSecondsFlag(*idleTimeout),
-	}, &res); err != nil {
+	}
+	if *serialAccount {
+		payload["serialAccount"] = true
+	}
+	if err := postTurn(opts, cli, "/api/bridge/jobs/resume", payload, &res); err != nil {
 		var apiErr *ipc.HTTPError
 		if !errors.As(err, &apiErr) {
 			return contractFailure(fmt.Errorf("SUBMIT_UNKNOWN: resume acknowledgement lost; inspect jobs list, do not resume again: %v", err), map[string]string{"resumedFrom": jobID})

@@ -6,7 +6,9 @@ const DEFAULT_PORT = 17325;
 const DEFAULT_GEMINI_URL = "https://gemini.google.com/app";
 const ADAPTER_VERSION = "2026.12.v1";
 const ADAPTER_NOT_READY_SENTINEL = "__WLA_ADAPTER_NOT_READY__";
-const MAX_CONCURRENT_SLOTS = 4;
+const DEFAULT_MAX_SLOTS_PER_ACCOUNT = 4;
+const MAX_SLOTS_PER_PROFILE_CAP = 32;
+const IDLE_EPHEMERAL_EVICT_MS = 2 * 60 * 1000;
 const PING_INTERVAL_MS = 20000;
 const WS_ACTIVITY_TIMEOUT_MS = 55000;
 const ACCOUNT_DISCOVER_DEBOUNCE_MS = 3000;
@@ -1998,11 +2000,70 @@ async function openWorkerSlotLocked(params) {
     };
   }
 
-  if (Object.keys(state.slots).length >= MAX_CONCURRENT_SLOTS) {
-    throw makeErr(
-      "MAX_SLOTS_REACHED",
-      `concurrent slot limit (${MAX_CONCURRENT_SLOTS}) reached; close an idle slot first`
-    );
+  const rawMaxConc = Number(params.maxConcurrentPerAccount);
+  const maxPerAccount = Number.isFinite(rawMaxConc) && rawMaxConc >= 1
+    ? Math.min(Math.floor(rawMaxConc), 16)
+    : DEFAULT_MAX_SLOTS_PER_ACCOUNT;
+  const hasActiveSlotSet = Array.isArray(params.activeSlots);
+  const activeSlotSet = hasActiveSlotSet
+    ? new Set(params.activeSlots.map((s) => String(s || "").trim()).filter(Boolean))
+    : null;
+
+  const isEvictableSlot = (slotId, info) => {
+    if (!info || slotId === slot) return false;
+    if (info.submitUnknown || info.draftReview || windowOps.has(info.windowId)) return false;
+    if (getTabActiveRequestCount(info.tabId) > 0) return false;
+    if (hasActiveSlotSet) {
+      return !activeSlotSet.has(slotId);
+    }
+    const ageMs = Date.now() - Number(info.lastUsedAt || info.createdAt || 0);
+    return Boolean(info.ephemeral) && ageMs >= IDLE_EPHEMERAL_EVICT_MS;
+  };
+
+  const evictOldestIdleSlot = async (sameUserOnly) => {
+    const candidates = Object.entries(state.slots || {})
+      .filter(([slotId, info]) => {
+        if (!isEvictableSlot(slotId, info)) return false;
+        if (sameUserOnly && normalizeAuthUser(info.authUser, 0) !== effectiveAuthUser) return false;
+        return true;
+      })
+      .sort((a, b) => Number(a[1].lastUsedAt || a[1].createdAt || 0) - Number(b[1].lastUsedAt || b[1].createdAt || 0));
+    for (const [slotId, info] of candidates) {
+      const removed = await removeIdleTab(info);
+      if (!removed) continue;
+      forgetReleasedSlot(state, slotId);
+      const stillUsed =
+        Object.values(state.slots || {}).some((v) => v && v.windowId === info.windowId) ||
+        (state.warmPool || []).some((v) => v && v.windowId === info.windowId);
+      if (!stillUsed) {
+        state.workerWindowIds = (state.workerWindowIds || []).filter((id) => id !== info.windowId);
+      }
+      await saveState(state);
+      return true;
+    }
+    return false;
+  };
+
+  const countSlotsForAuthUser = () =>
+    Object.values(state.slots || {}).filter(
+      (info) => info && normalizeAuthUser(info.authUser, 0) === effectiveAuthUser
+    ).length;
+
+  while (countSlotsForAuthUser() >= maxPerAccount) {
+    if (!await evictOldestIdleSlot(true)) {
+      throw makeErr(
+        "MAX_SLOTS_REACHED",
+        `concurrent slot limit (${maxPerAccount}) reached for u/${effectiveAuthUser}; close an idle slot first`
+      );
+    }
+  }
+  while (Object.keys(state.slots || {}).length >= MAX_SLOTS_PER_PROFILE_CAP) {
+    if (!await evictOldestIdleSlot(false)) {
+      throw makeErr(
+        "MAX_SLOTS_REACHED",
+        `profile slot safety cap (${MAX_SLOTS_PER_PROFILE_CAP}) reached; close an idle slot first`
+      );
+    }
   }
 
   // Reuse only the tab and window. A new conversation needs a new document.
@@ -2033,6 +2094,7 @@ async function openWorkerSlotLocked(params) {
         windowId: warm.windowId,
         ownsWindow: warm.ownsWindow !== false,
         ...(params.edgeRender === true || warm.edgeExclusive ? {edgeExclusive:true} : {}),
+        ...(params.ephemeral === true ? {ephemeral:true} : {}),
         authUser: effectiveAuthUser,
         createdAt: warm.parkedAt || now,
         lastUsedAt: now,
@@ -2055,11 +2117,15 @@ async function openWorkerSlotLocked(params) {
     }
   }
 
-  // Keep total managed worker tabs (active + warmPool) within MAX_CONCURRENT_SLOTS
+  // Keep total managed worker tabs (active + warmPool) within the dynamic per-profile budget
   // by evicting the oldest warm idle tab before spawning a new one.
+  const maxManagedTabs = Math.min(
+    MAX_SLOTS_PER_PROFILE_CAP,
+    Math.max(maxPerAccount, Object.keys(state.slots).length + 1)
+  );
   while (
     Object.keys(state.slots).length + (state.warmPool ? state.warmPool.length : 0) >=
-      MAX_CONCURRENT_SLOTS &&
+      maxManagedTabs &&
     state.warmPool &&
     state.warmPool.length > 0
   ) {
@@ -2081,6 +2147,7 @@ async function openWorkerSlotLocked(params) {
   const createdInfo = {
     generation: nextGeneration(), chatId: extractChatIdFromUrl(targetUrl),
     ...worker,
+    ...(params.ephemeral === true ? {ephemeral:true} : {}),
     authUser: effectiveAuthUser,
     createdAt: now,
     lastUsedAt: now,

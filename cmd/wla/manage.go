@@ -574,6 +574,8 @@ func cmdStatus(opts globalOpts, args []string) error {
 			}
 			fmt.Printf("Profiles  : connected=[%s]\n", strings.Join(pNames, ", "))
 		}
+		fmt.Printf("Capacity  : online=%d totalPro=%d (offlineWakeablePro=%d, maxPerAccount=%d)\n",
+			snap.Stats.OnlineCapacity, snap.Stats.TotalProCapacity, snap.Stats.OfflineWakeablePro, snap.Policy.MaxConcurrentPerAccount)
 		fmt.Printf("\nAccounts (%d total, %d healthy, strategy=%s, selected=%s):\n",
 			len(snap.Accounts), snap.Stats.Healthy, snap.Policy.Strategy, snap.Policy.ActiveAccountID)
 		for _, a := range snap.Accounts {

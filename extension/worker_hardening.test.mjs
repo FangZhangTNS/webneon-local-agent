@@ -1950,3 +1950,100 @@ test("upload with-file-preview wrapper does not hide bard-mode-switcher or spoof
   );
   assert.equal(reloadCalls, 0, "must never reload fresh /app tab or tab with attachment on MODE_SWITCHER_MISSING");
 });
+
+test("worker.open enforces maxConcurrentPerAccount per authUser and auto-evicts idle slots before MAX_SLOTS_REACHED", async () => {
+  const bg = createChromeBgEnv({ wsConnects: false });
+  let nextTabId = 200;
+  let nextWinId = 30;
+  const tabMap = new Map();
+  const winMap = new Map([[1, { id: 1, state: "minimized", focused: false, type: "normal", incognito: false }]]);
+  bg.chromeMock.windows.get = async (id) => {
+    const w = winMap.get(id);
+    if (!w) throw new Error(`No window with id: ${id}.`);
+    return { ...w, tabs: [...tabMap.values()].filter((t) => t.windowId === id) };
+  };
+  bg.chromeMock.windows.getAll = async () =>
+    [...winMap.values()].map((w) => ({ ...w, tabs: [...tabMap.values()].filter((t) => t.windowId === w.id) }));
+  bg.chromeMock.windows.create = async (opts) => {
+    const id = ++nextWinId;
+    let tab;
+    if (opts.tabId != null) {
+      tab = tabMap.get(opts.tabId);
+      tab.windowId = id;
+      tab.active = true;
+    } else {
+      const tid = ++nextTabId;
+      tab = { id: tid, windowId: id, url: opts.url || "about:blank", status: "complete", active: true };
+      tabMap.set(tid, tab);
+    }
+    const win = { id, state: opts.state || "minimized", focused: false, type: "normal", incognito: false, tabs: [tab] };
+    winMap.set(id, win);
+    return win;
+  };
+  bg.chromeMock.tabs.get = async (id) => {
+    const t = tabMap.get(id);
+    if (!t) throw new Error(`No tab with id: ${id}.`);
+    return t;
+  };
+  bg.chromeMock.tabs.create = async (opts) => {
+    const tid = ++nextTabId;
+    const t = { id: tid, windowId: opts.windowId, url: opts.url || "about:blank", status: "complete", active: Boolean(opts.active) };
+    tabMap.set(tid, t);
+    return t;
+  };
+  bg.chromeMock.tabs.update = async (id, u) => {
+    const t = tabMap.get(id);
+    Object.assign(t, u, { status: "complete" });
+    return t;
+  };
+  bg.chromeMock.tabs.remove = async (id) => {
+    tabMap.delete(id);
+  };
+  bg.bgCtx.silentContractProbe = async () => {};
+  bg.bgCtx.waitTabComplete = async () => {};
+
+  // 1. Open 4 slots on u/1 and 4 slots on u/2 in the same profile (8 total -> must succeed).
+  for (let i = 0; i < 4; i++) {
+    await bg.bgCtx.dispatchRPC("worker.open", {
+      slot: `u1-${i}`,
+      authUser: 1,
+      maxConcurrentPerAccount: 4,
+      ephemeral: true,
+      activeSlots: ["u1-0", "u1-1", "u1-2", "u1-3"],
+    });
+  }
+  for (let i = 0; i < 4; i++) {
+    await bg.bgCtx.dispatchRPC("worker.open", {
+      slot: `u2-${i}`,
+      authUser: 2,
+      maxConcurrentPerAccount: 4,
+      ephemeral: true,
+      activeSlots: ["u1-0", "u1-1", "u1-2", "u1-3", "u2-0", "u2-1", "u2-2", "u2-3"],
+    });
+  }
+
+  // 2. Opening a 5th slot on u/1 while all 4 are active must reject with MAX_SLOTS_REACHED.
+  await assert.rejects(
+    () =>
+      bg.bgCtx.dispatchRPC("worker.open", {
+        slot: "u1-4",
+        authUser: 1,
+        maxConcurrentPerAccount: 4,
+        activeSlots: ["u1-0", "u1-1", "u1-2", "u1-3"],
+      }),
+    (err) => err && err.code === "MAX_SLOTS_REACHED"
+  );
+
+  // 3. Once u1-0 is no longer in activeSlots, opening u1-4 auto-evicts u1-0 and succeeds.
+  const opened = await bg.bgCtx.dispatchRPC("worker.open", {
+    slot: "u1-4",
+    authUser: 1,
+    maxConcurrentPerAccount: 4,
+    activeSlots: ["u1-1", "u1-2", "u1-3", "u1-4"],
+  });
+  assert.equal(opened.slot, "u1-4");
+  const st = await bg.bgCtx.loadState();
+  assert.equal(st.slots["u1-0"], undefined, "idle orphan slot u1-0 must be evicted");
+  assert.ok(st.slots["u1-4"], "new slot u1-4 must be tracked");
+  assert.equal(Object.keys(st.slots).length, 8, "both accounts retain 4 active slots each");
+});

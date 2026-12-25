@@ -177,8 +177,10 @@ func cmdAccounts(opts globalOpts, args []string) error {
 			return err
 		}
 		printResult(opts, snap, func() {
-			fmt.Printf("Accounts: %d (healthy=%d, selected=%s, strategy=%s, skipFree=%v, ext=%v, profiles=%d)\n",
-				snap.Stats.Total, snap.Stats.Healthy, snap.Policy.ActiveAccountID, snap.Policy.Strategy, snap.Policy.SkipFree, snap.ExtConnected, len(snap.Profiles))
+			fmt.Printf("Accounts: %d (healthy=%d, selected=%s, strategy=%s, skipFree=%v, maxPerAccount=%d, onlineCapacity=%d, totalProCapacity=%d, offlinePro=%d, ext=%v, profiles=%d)\n",
+				snap.Stats.Total, snap.Stats.Healthy, snap.Policy.ActiveAccountID, snap.Policy.Strategy, snap.Policy.SkipFree,
+				snap.Policy.MaxConcurrentPerAccount, snap.Stats.OnlineCapacity, snap.Stats.TotalProCapacity, snap.Stats.OfflineWakeablePro,
+				snap.ExtConnected, len(snap.Profiles))
 			for _, a := range snap.Accounts {
 				star := " "
 				if a.Status == protocol.AccountStatusActive {
@@ -299,7 +301,7 @@ func cmdAccounts(opts globalOpts, args []string) error {
 		strategy := fs.String("strategy", "", "manual | least_busy (distributes concurrent runs across idle paid slots without auto-failover)")
 		skipFree := fs.String("skip-free", "", "true | false")
 		cooldown := fs.Int("cooldown", 0, "cooldown minutes")
-		maxConc := fs.Int("max-concurrent", 0, "max concurrent workers per account (1-4)")
+		maxConc := fs.Int("max-concurrent", 0, "max concurrent workers per account (1-8, default 4)")
 		maskEmails := fs.String("mask-emails", "", "true | false")
 		if err := parseArgs(fs, rest); err != nil {
 			return err
@@ -544,6 +546,54 @@ func cmdAccounts(opts globalOpts, args []string) error {
 		}
 		printResult(opts, res, func() {
 			fmt.Printf("Released slot %v\n", res["released"])
+		})
+		return nil
+
+	case "wake":
+		allPro := fs.Bool("all-pro", false, "silently wake all offline healthy Pro/paid Chrome profiles")
+		timeoutFlag := fs.String("timeout", "20s", "wait timeout for extension reconnection (e.g. 20s or seconds)")
+		if err := parseArgs(fs, rest); err != nil {
+			return err
+		}
+		timeoutSec := parseTimeoutSecondsFlag(*timeoutFlag)
+		if timeoutSec <= 0 {
+			timeoutSec = 20
+		}
+		req := protocol.AccountWakeRequest{
+			AllPro:     *allPro,
+			TimeoutSec: timeoutSec,
+		}
+		if !*allPro {
+			if fs.NArg() < 1 {
+				return fmt.Errorf("usage: wla accounts wake <account-id|profile-id> [--timeout 20s]  OR  wla accounts wake --all-pro [--timeout 20s]")
+			}
+			req.AccountID = strings.TrimSpace(fs.Arg(0))
+		}
+		httpTimeout := timeoutSec + 15
+		scanTimeout = &httpTimeout
+		var res protocol.AccountWakeResponse
+		if err := doJSON(http.MethodPost, "/api/accounts/webllm/wake", req, &res); err != nil {
+			return err
+		}
+		printResult(opts, res, func() {
+			fmt.Printf("Wake complete: onlineCapacity=%d, totalProCapacity=%d, offlinePro=%d\n",
+				res.OnlineCapacity, res.TotalProCapacity, res.OfflineWakeablePro)
+			for _, item := range res.Results {
+				state := "offline"
+				if item.AlreadyOnline {
+					state = "already-online"
+				} else if item.Connected {
+					state = "connected"
+				}
+				label := item.ProfileID
+				if item.AccountID != "" {
+					label = fmt.Sprintf("%s (%s)", item.AccountID, item.ProfileID)
+				}
+				fmt.Printf("  %-36s  %s\n", label, state)
+				if item.Error != "" {
+					fmt.Printf("    error=%s\n", item.Error)
+				}
+			}
 		})
 		return nil
 

@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"webllm-local-agent/internal/extbridge"
@@ -27,7 +26,8 @@ var (
 	validChromeProfileIDRe     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{1,47}$`)
 	localChromeUserDataDirFunc = defaultLocalChromeUserDataDir
 	launchChromeProcessFunc    = startDetachedChromeProcess
-	profileWakeTimeout         = 12 * time.Second
+	profileWakeTimeout         = 20 * time.Second
+	profileWakeFallbackDelay   = 5 * time.Second
 	profileWakePollInterval    = 250 * time.Millisecond
 	profileWakeMu              sync.Mutex
 	profileWakeLastAt          = map[string]time.Time{}
@@ -543,32 +543,6 @@ func (s *Server) collectChromeProfiles() []protocol.ChromeProfileInfo {
 	return out
 }
 
-func startDetachedChromeProcess(chromeExe string, args []string) (int, error) {
-	cmd := exec.Command(chromeExe, args...)
-	if runtime.GOOS == "windows" {
-		hide := false
-		for _, a := range args {
-			if a == "--no-startup-window" {
-				hide = true
-				break
-			}
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{
-			CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP,
-			HideWindow:    hide,
-		}
-	}
-	if err := cmd.Start(); err != nil {
-		return 0, err
-	}
-	pid := 0
-	if cmd.Process != nil {
-		pid = cmd.Process.Pid
-		_ = cmd.Process.Release()
-	}
-	return pid, nil
-}
-
 func (s *Server) handleAccountPoolProfiles(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeErr(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET required")
@@ -615,7 +589,102 @@ func isProfileConnected(br accountExtBridge, profileID string) bool {
 	return false
 }
 
-// Launching Chrome can activate an existing window. Only explicit foreground opens may do this.
+func (s *Server) findWakeableChromeProfile(profileID string) *protocol.ChromeProfileInfo {
+	pid := strings.TrimSpace(profileID)
+	if pid == "" || strings.EqualFold(pid, "default") {
+		return nil
+	}
+	for _, cp := range s.collectChromeProfiles() {
+		if strings.EqualFold(cp.ProfileID, pid) && (cp.ExtensionInstalled || cp.Isolated || cp.AccountCount > 0) {
+			copied := cp
+			return &copied
+		}
+	}
+	return nil
+}
+
+func isHealthyWakeableProAccount(a protocol.WebLLMAccount) bool {
+	if !a.Enabled || a.BindingError != "" || a.IntroPage || a.VerificationRequired || a.AuthUser < 0 || a.AuthUser > protocol.MaxAuthUserSlot {
+		return false
+	}
+	switch a.Status {
+	case protocol.AccountStatusCooldown, protocol.AccountStatusExhausted, protocol.AccountStatusNeedsLogin, protocol.AccountStatusDisabled:
+		return false
+	}
+	return a.IsNeon && protocol.IsPaidAccountPlan(a.Plan)
+}
+
+func (s *Server) wakeableOfflineProAccounts() []protocol.WebLLMAccount {
+	pool := s.resolveAccountPool()
+	if pool == nil {
+		return nil
+	}
+	br := s.resolveAccountExtBridge()
+	profiles := s.collectChromeProfiles()
+	wakeable := make(map[string]bool, len(profiles))
+	for _, cp := range profiles {
+		if cp.ExtensionInstalled || cp.Isolated || cp.AccountCount > 0 {
+			wakeable[strings.ToLower(strings.TrimSpace(cp.ProfileID))] = true
+		}
+	}
+	var out []protocol.WebLLMAccount
+	for _, a := range pool.List() {
+		if !isHealthyWakeableProAccount(a) {
+			continue
+		}
+		pid := strings.TrimSpace(a.ProfileID)
+		if pid == "" || strings.EqualFold(pid, "default") {
+			continue
+		}
+		if isProfileConnected(br, pid) {
+			continue
+		}
+		if !wakeable[strings.ToLower(pid)] {
+			continue
+		}
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := protocol.AccountPlanRank(out[i].Plan), protocol.AccountPlanRank(out[j].Plan)
+		if ri != rj {
+			return ri > rj
+		}
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority < out[j].Priority
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func buildSilentWakeChromeArgs(target *protocol.ChromeProfileInfo, minimizedFallback bool) []string {
+	if target == nil {
+		return nil
+	}
+	extDir := strings.TrimSpace(resolveExtensionDirFunc())
+	if target.Source == "chrome" && target.ChromeProfileDir != "" {
+		if minimizedFallback {
+			return []string{"--profile-directory=" + target.ChromeProfileDir, "about:blank"}
+		}
+		return []string{"--profile-directory=" + target.ChromeProfileDir, "--no-startup-window"}
+	}
+	if target.Isolated && target.ProfileDir != "" {
+		args := []string{"--user-data-dir=" + target.ProfileDir, "--no-first-run", "--no-default-browser-check"}
+		if extDir != "" {
+			if st, sErr := os.Stat(filepath.Join(extDir, "manifest.json")); sErr == nil && !st.IsDir() {
+				args = append(args, "--load-extension="+extDir)
+			}
+		}
+		if minimizedFallback {
+			return append(args, "about:blank")
+		}
+		return append(args, "--no-startup-window")
+	}
+	return nil
+}
+
+// ensureProfileConnected silently wakes an offline Chrome profile without stealing focus
+// and waits for its MV3 extension to connect back to the local bridge.
 func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) bool {
 	br := s.resolveAccountExtBridge()
 	if br == nil {
@@ -625,7 +694,8 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 	if isProfileConnected(br, pid) {
 		return true
 	}
-	if _, isReal := br.(*extbridge.Bridge); !isReal && !allowAutoWakeOnMockForTest {
+	_, isReal := br.(*extbridge.Bridge)
+	if !isReal && !allowAutoWakeOnMockForTest {
 		return false
 	}
 	if pid == "" {
@@ -644,14 +714,7 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 		return true
 	}
 
-	var target *protocol.ChromeProfileInfo
-	for _, cp := range s.collectChromeProfiles() {
-		if strings.EqualFold(cp.ProfileID, pid) && (cp.ExtensionInstalled || cp.AccountCount > 0) {
-			copied := cp
-			target = &copied
-			break
-		}
-	}
+	target := s.findWakeableChromeProfile(pid)
 	if target == nil {
 		return false
 	}
@@ -671,13 +734,7 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 	profileWakeMu.Unlock()
 
 	if needLaunch {
-		var args []string
-		if target.Source == "chrome" && target.ChromeProfileDir != "" {
-			// Never open a foreground URL window during automated background wake.
-			args = []string{"--profile-directory=" + target.ChromeProfileDir, "--no-startup-window"}
-		} else if target.Isolated && target.ProfileDir != "" {
-			args = []string{"--user-data-dir=" + target.ProfileDir, "--no-first-run", "--no-default-browser-check", "--no-startup-window"}
-		}
+		args := buildSilentWakeChromeArgs(target, false)
 		if len(args) > 0 {
 			if _, launchErr := launchChromeProcessFunc(chromeExe, args); launchErr != nil {
 				return false
@@ -686,9 +743,20 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 	}
 
 	deadline := time.Now().Add(profileWakeTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok {
+		deadline = ctxDeadline
+	}
+	fallbackAttempted := !needLaunch || !isReal
+	fallbackAt := time.Now().Add(profileWakeFallbackDelay)
 	for time.Now().Before(deadline) {
 		if isProfileConnected(br, pid) {
 			return true
+		}
+		if !fallbackAttempted && time.Now().After(fallbackAt) {
+			fallbackAttempted = true
+			if fallbackArgs := buildSilentWakeChromeArgs(target, true); len(fallbackArgs) > 0 {
+				_, _ = launchChromeProcessFunc(chromeExe, fallbackArgs)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -697,6 +765,132 @@ func (s *Server) ensureProfileConnected(ctx context.Context, profileID string) b
 		}
 	}
 	return isProfileConnected(br, pid)
+}
+
+func (s *Server) handleAccountPoolWake(w http.ResponseWriter, r *http.Request) {
+	var req protocol.AccountWakeRequest
+	if !readPost(w, r, &req, 32<<10) {
+		return
+	}
+	br := s.resolveAccountExtBridge()
+	if br == nil {
+		writeErr(w, http.StatusServiceUnavailable, "EXT_BRIDGE_UNAVAILABLE", "extension bridge is unavailable")
+		return
+	}
+	timeout := profileWakeTimeout
+	if req.TimeoutSec > 0 {
+		timeout = time.Duration(min(req.TimeoutSec, 120)) * time.Second
+	}
+	pool := s.resolveAccountPool()
+	type wakeTarget struct {
+		accountID string
+		profileID string
+	}
+	var targets []wakeTarget
+	seenProfile := make(map[string]bool)
+	addTarget := func(acctID, profID string) {
+		pid := strings.TrimSpace(profID)
+		if pid == "" {
+			pid = "default"
+		}
+		key := strings.ToLower(pid)
+		if seenProfile[key] {
+			return
+		}
+		seenProfile[key] = true
+		targets = append(targets, wakeTarget{accountID: acctID, profileID: pid})
+	}
+
+	switch {
+	case req.AllPro:
+		for _, a := range pool.List() {
+			if !isHealthyWakeableProAccount(a) {
+				continue
+			}
+			addTarget(a.ID, a.ProfileID)
+		}
+	case strings.TrimSpace(req.AccountID) != "":
+		acct, ok := pool.Get(strings.TrimSpace(req.AccountID))
+		if !ok {
+			// Also allow callers passing a profile ID as positional arg in CLI.
+			if cp := s.findWakeableChromeProfile(req.AccountID); cp != nil {
+				addTarget("", cp.ProfileID)
+			} else {
+				writeErr(w, http.StatusNotFound, "ACCOUNT_NOT_FOUND", fmt.Sprintf("account or profile %q not found", req.AccountID))
+				return
+			}
+		} else {
+			if pool.Policy().SkipFree && protocol.NormalizeAccountPlan(acct.Plan) == protocol.AccountPlanFree {
+				writeErr(w, http.StatusConflict, "NO_PAID_ACCOUNT", fmt.Sprintf("account %q is on the Free plan and skipped by policy", acct.ID))
+				return
+			}
+			addTarget(acct.ID, acct.ProfileID)
+		}
+	case strings.TrimSpace(req.ProfileID) != "":
+		addTarget("", strings.TrimSpace(req.ProfileID))
+	default:
+		writeErr(w, http.StatusBadRequest, "INVALID_ARGS", "accountId, profileId, or allPro=true is required")
+		return
+	}
+
+	results := make([]protocol.AccountWakeResult, len(targets))
+	var wg sync.WaitGroup
+	for i, tgt := range targets {
+		if isProfileConnected(br, tgt.profileID) {
+			results[i] = protocol.AccountWakeResult{
+				AccountID:     tgt.accountID,
+				ProfileID:     tgt.profileID,
+				AlreadyOnline: true,
+				Connected:     true,
+			}
+			continue
+		}
+		if strings.EqualFold(tgt.profileID, "default") {
+			results[i] = protocol.AccountWakeResult{
+				AccountID: tgt.accountID,
+				ProfileID: tgt.profileID,
+				Connected: false,
+				Error:     "EXT_PROFILE_NOT_CONNECTED: default profile cannot be auto-woken without a Chrome profile directory",
+			}
+			continue
+		}
+		if s.findWakeableChromeProfile(tgt.profileID) == nil {
+			results[i] = protocol.AccountWakeResult{
+				AccountID: tgt.accountID,
+				ProfileID: tgt.profileID,
+				Connected: false,
+				Error:     "CHROME_PROFILE_NOT_FOUND: profile directory or extension metadata not found",
+			}
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, t wakeTarget) {
+			defer wg.Done()
+			wakeCtx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			ok := s.ensureProfileConnected(wakeCtx, t.profileID)
+			res := protocol.AccountWakeResult{
+				AccountID: t.accountID,
+				ProfileID: t.profileID,
+				Woken:     true,
+				Connected: ok,
+			}
+			if !ok {
+				res.Error = fmt.Sprintf("EXT_PROFILE_NOT_CONNECTED: profile %q did not connect within %s", t.profileID, timeout)
+			}
+			results[idx] = res
+		}(i, tgt)
+	}
+	wg.Wait()
+
+	snap := s.accountPoolSnapshot()
+	writeOK(w, protocol.AccountWakeResponse{
+		Results:            results,
+		OnlineCapacity:     snap.Stats.OnlineCapacity,
+		TotalProCapacity:   snap.Stats.TotalProCapacity,
+		OfflineWakeablePro: snap.Stats.OfflineWakeablePro,
+		Snapshot:           snap,
+	})
 }
 
 func (s *Server) handleAccountPoolLaunchProfile(w http.ResponseWriter, r *http.Request) {

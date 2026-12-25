@@ -87,16 +87,44 @@ func (s *Server) accountPoolSnapshot() protocol.AccountPoolSnapshot {
 		}
 		progress[j.AccountID] = append(progress[j.AccountID], protocol.AccountProgress{JobID: j.ID, Phase: nonEmptyStr(j.LastPhase, j.Phase), Turn: j.Turn, UpdatedAt: j.UpdatedAt, QueueMs: j.QueueMs, CauseCode: j.CauseCode})
 	}
+	wakeableProfiles := make(map[string]bool, len(snap.Profiles))
+	for _, cp := range snap.Profiles {
+		if cp.ExtensionInstalled || cp.Isolated || cp.AccountCount > 0 {
+			wakeableProfiles[strings.ToLower(strings.TrimSpace(cp.ProfileID))] = true
+		}
+	}
+	maxConc := snap.Policy.MaxConcurrentPerAccount
+	if maxConc <= 0 {
+		maxConc = protocol.DefaultPoolMaxConcurrentPerAccount
+	}
+	if maxConc > protocol.MaxPoolConcurrentPerAccount {
+		maxConc = protocol.MaxPoolConcurrentPerAccount
+	}
 	for i := range snap.Accounts {
 		a := &snap.Accounts[i]
 		a.Progress = progress[a.ID]
 		if a.Status == protocol.AccountStatusUnverified || a.BindingError != "" {
 			continue
 		}
-		a.VerifiedConcurrency = min(snap.Policy.MaxConcurrentPerAccount, limits.limit(*a))
+		a.VerifiedConcurrency = min(maxConc, limits.limit(*a))
 		a.LastVerifiedAt = ""
-		if a.VerifiedConcurrency > 1 {
-			a.LastVerifiedAt = limits.verifiedAt
+		eligible := a.Enabled && a.BindingError == "" && !a.IntroPage && !a.VerificationRequired &&
+			a.Status != protocol.AccountStatusCooldown && a.Status != protocol.AccountStatusExhausted &&
+			a.Status != protocol.AccountStatusNeedsLogin && a.Status != protocol.AccountStatusDisabled &&
+			(!snap.Policy.SkipFree || protocol.NormalizeAccountPlan(a.Plan) != protocol.AccountPlanFree)
+		if eligible && a.VerifiedConcurrency > 0 {
+			snap.Stats.OnlineCapacity += a.VerifiedConcurrency
+		}
+		if isHealthyWakeableProAccount(*a) {
+			if a.VerifiedConcurrency > 0 {
+				snap.Stats.TotalProCapacity += a.VerifiedConcurrency
+			} else {
+				pid := strings.ToLower(strings.TrimSpace(a.ProfileID))
+				if pid != "" && pid != "default" && wakeableProfiles[pid] {
+					snap.Stats.TotalProCapacity += maxConc
+					snap.Stats.OfflineWakeablePro++
+				}
+			}
 		}
 	}
 	return snap
@@ -199,6 +227,7 @@ func (s *Server) registerAccountPoolRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/accounts/webllm/import", s.withAuth(s.handleAccountPoolImport))
 	mux.HandleFunc("/api/accounts/webllm/profiles", s.withAuth(s.handleAccountPoolProfiles))
 	mux.HandleFunc("/api/accounts/webllm/profiles/launch", s.withAuth(s.handleAccountPoolLaunchProfile))
+	mux.HandleFunc("/api/accounts/webllm/wake", s.withAuth(s.handleAccountPoolWake))
 	mux.HandleFunc("/api/accounts/webllm/bind", s.withAuth(s.handleAccountPoolBind))
 	mux.HandleFunc("/api/accounts/webllm/release", s.withAuth(s.handleAccountPoolRelease))
 	mux.HandleFunc("/api/accounts/webllm/clear-cooldown", s.withAuth(s.handleAccountPoolClearCooldown))

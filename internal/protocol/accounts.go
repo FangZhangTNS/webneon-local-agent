@@ -32,7 +32,7 @@ const (
 const (
 	DefaultPoolCooldownMinutes         = 30
 	DefaultPoolMaxConcurrentPerAccount = 4
-	MaxPoolConcurrentPerAccount        = 4
+	MaxPoolConcurrentPerAccount        = 8
 	DefaultAccountPriority             = 100
 	MaxAuthUserSlot                    = 20
 )
@@ -108,16 +108,19 @@ type PoolPolicy struct {
 
 // AccountPoolStats aggregates live KPI metrics for the Cockpit-style pool dashboard.
 type AccountPoolStats struct {
-	Total         int `json:"total"`
-	Unverified    int `json:"unverified"`
-	Healthy       int `json:"healthy"`
-	Active        int `json:"active"`
-	Busy          int `json:"busy"`
-	Cooldown      int `json:"cooldown"`
-	Exhausted     int `json:"exhausted"`
-	NeedsLogin    int `json:"needsLogin"`
-	Disabled      int `json:"disabled"`
-	ActiveWorkers int `json:"activeWorkers"`
+	Total              int `json:"total"`
+	Unverified         int `json:"unverified"`
+	Healthy            int `json:"healthy"`
+	Active             int `json:"active"`
+	Busy               int `json:"busy"`
+	Cooldown           int `json:"cooldown"`
+	Exhausted          int `json:"exhausted"`
+	NeedsLogin         int `json:"needsLogin"`
+	Disabled           int `json:"disabled"`
+	ActiveWorkers      int `json:"activeWorkers"`
+	OnlineCapacity     int `json:"onlineCapacity"`
+	TotalProCapacity   int `json:"totalProCapacity"`
+	OfflineWakeablePro int `json:"offlineWakeablePro"`
 }
 
 // ChromeProfileInfo describes an existing Chrome profile, WLA isolated profile, or live connected extension profile.
@@ -333,6 +336,33 @@ type AccountLaunchProfileResponse struct {
 	URL              string `json:"url"`
 	PID              int    `json:"pid,omitempty"`
 	Launched         bool   `json:"launched"`
+}
+
+// AccountWakeRequest wakes one offline account/profile or all healthy offline Pro profiles silently.
+type AccountWakeRequest struct {
+	AccountID  string `json:"accountId,omitempty"`
+	ProfileID  string `json:"profileId,omitempty"`
+	AllPro     bool   `json:"allPro,omitempty"`
+	TimeoutSec int    `json:"timeoutSec,omitempty"`
+}
+
+// AccountWakeResult summarizes the wake attempt for a single profile/account.
+type AccountWakeResult struct {
+	AccountID     string `json:"accountId,omitempty"`
+	ProfileID     string `json:"profileId"`
+	AlreadyOnline bool   `json:"alreadyOnline,omitempty"`
+	Woken         bool   `json:"woken,omitempty"`
+	Connected     bool   `json:"connected"`
+	Error         string `json:"error,omitempty"`
+}
+
+// AccountWakeResponse reports per-profile wake results and updated pool capacity.
+type AccountWakeResponse struct {
+	Results            []AccountWakeResult `json:"results"`
+	OnlineCapacity     int                 `json:"onlineCapacity"`
+	TotalProCapacity   int                 `json:"totalProCapacity"`
+	OfflineWakeablePro int                 `json:"offlineWakeablePro"`
+	Snapshot           AccountPoolSnapshot `json:"snapshot"`
 }
 
 // AccountBatchRequest executes a bulk action over selected account IDs.

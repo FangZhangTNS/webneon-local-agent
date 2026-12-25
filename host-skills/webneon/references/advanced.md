@@ -4,7 +4,7 @@
 
 Keep the main conversation local. Give each worker one question, approved files, forbidden actions, a time budget and a stopping condition. Include only the context needed to answer it. For example: "Compare the retry rules in spec.pdf with client.go. Cite page and line numbers for each difference. Do not edit or run commands. Stop after checking submission and cancellation."
 
-Run dependent steps in order. Parallelize only independent read-only checks within the user's concurrency limit and available capacity. Check each task separately and save a distinct request ID before each submission. Never split an uncertain request into replacement jobs. Serialize changes in a shared checkout.
+Run dependent steps in order. Parallelize independent tasks up to available dynamic pool capacity (`healthy eligible Pro accounts × maxConcurrentPerAccount`, default 4 per account; for example 8 Pro accounts provide 32 concurrent slots). Single-account concurrency up to `maxConcurrentPerAccount` is allowed by default; pass `--serial-account` only when serializing runs on one account. Under `least_busy`, independent runs spread across online Pro accounts first and silently wake offline verified Pro profiles on demand (or pre-warm them via `wla accounts wake --all-pro`). Check each task separately and save a distinct request ID before each submission. Never split an uncertain request into replacement jobs. Serialize changes in a shared checkout.
 
 Check each citation against the original file or image. For changes, review the diff and run authorized tests locally. Resolve conflicting results against the source and report any gaps with the relevant request IDs.
 

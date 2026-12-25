@@ -500,8 +500,9 @@ func cmdRun(opts globalOpts, args []string) error {
 	probeLanes := fs.Int("probe-lanes", 0, "isolated read-only capacity experiment (2 or 4)")
 	deadline := fs.String("deadline-unix-ms", "", "absolute UTC server cutoff in Unix milliseconds, including slot wait")
 	ephemeral := fs.Bool("ephemeral", false, "auto-isolate a temporary actor/slot to avoid 409 collisions on concurrent runs and close tab on finish")
-	allowConcurrent := fs.Bool("allow-concurrent", false, "allow concurrent tabs on an account that already has an active worker (otherwise guarded with 409 ACCOUNT_BUSY)")
-	waitSlot := fs.String("wait-slot", "", "if target account is busy, queue and wait up to duration before returning ACCOUNT_BUSY (e.g. 15m or 300)")
+	allowConcurrent := fs.Bool("allow-concurrent", false, "legacy compatibility flag (concurrency up to maxConcurrentPerAccount is now enabled by default)")
+	serialAccount := fs.Bool("serial-account", false, "serialize runs on the same account (reject with 409 ACCOUNT_BUSY if target account already has an active worker)")
+	waitSlot := fs.String("wait-slot", "", "if target account is at capacity, queue and wait up to duration before returning ACCOUNT_BUSY (e.g. 15m or 300)")
 	attachTree := fs.Bool("attach-tree", false, "prepend a compact workspace file tree to the first prompt to avoid opening find/ls turns")
 	stdin := fs.Bool("stdin", false, "read UTF-8 prompt from stdin instead of arguments or --prompt-file")
 	maxTurns := fs.Int("max-turns", 0, "maximum SSH-Bridge turns")
@@ -639,6 +640,9 @@ func cmdRun(opts globalOpts, args []string) error {
 		"stepTimeoutSec":  parseTimeoutSecondsFlag(*stepTimeout),
 		"idleTimeoutSec":  parseTimeoutSecondsFlag(*idleTimeout),
 		"outReport":       *outReport,
+	}
+	if *serialAccount {
+		body["serialAccount"] = true
 	}
 	if *preset != "" {
 		body["preset"] = *preset

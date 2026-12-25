@@ -224,29 +224,29 @@ func (p *AccountPool) selectWorker(slot, preferredAccountID string, isOnline fun
 		maxConc = protocol.DefaultPoolMaxConcurrentPerAccount
 	}
 
-	profileCounts := make(map[string]int)
-	profileCaps := make(map[string]int)
+	accountCounts := make(map[string]int)
+	accountCaps := make(map[string]int)
 	for s, lease := range p.slotBindings {
 		if idx := p.indexByIDLocked(lease.AccountID); idx >= 0 && s != slot {
-			pid := normalizeProfileID(p.accounts[idx].ProfileID)
-			profileCounts[pid]++
-			if lease.Limit > 0 && (profileCaps[pid] == 0 || profileCaps[pid] > lease.Limit) {
-				profileCaps[pid] = lease.Limit
+			aid := p.accounts[idx].ID
+			accountCounts[aid]++
+			if lease.Limit > 0 && (accountCaps[aid] == 0 || accountCaps[aid] > lease.Limit) {
+				accountCaps[aid] = lease.Limit
 			}
 		}
 	}
 	limitFor := func(a protocol.WebLLMAccount) int {
-		limit := protocol.MaxPoolConcurrentPerAccount
+		limit := maxConc
 		if capacity != nil {
 			limit = min(limit, capacity(a))
 		}
-		if cap := profileCaps[normalizeProfileID(a.ProfileID)]; cap > 0 {
+		if cap := accountCaps[a.ID]; cap > 0 {
 			limit = min(cap, limit)
 		}
 		return limit
 	}
 	hasRoom := func(a protocol.WebLLMAccount) bool {
-		return profileCounts[normalizeProfileID(a.ProfileID)] < limitFor(a)
+		return accountCounts[a.ID] < limitFor(a)
 	}
 	canUse := func(a protocol.WebLLMAccount, ignoreSlot string) bool {
 		if !p.isHealthyLocked(a) {

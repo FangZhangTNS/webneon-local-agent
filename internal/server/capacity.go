@@ -1,58 +1,41 @@
 package server
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"webllm-local-agent/internal/extbridge"
 	"webllm-local-agent/internal/protocol"
 	"webllm-local-agent/internal/state"
 )
 
-// A release requires evidence for every workload on the same browser, layout and build.
-type capacityReport struct {
-	Cumulative []struct {
-		Config struct {
-			AccountID, ProfileID, BuildID, ExtensionBuildID, BrowserVersion, Layout, ProbeSHA256, Environment, Plan string
-			AuthUser                                                                                                int
-		}
-		Suite, Load, Topology, Cohort                        string
-		Admitted, FirstSuccess, CompletedWaves, PeakInFlight int
-		HardStop, ReleaseEligible                            bool
-	}
-	HardStop bool
-}
-
 type profileLimits struct {
-	profiles    map[string]extbridge.ConnectedProfile
-	serverBuild string
-	report      capacityReport
-	verifiedAt  string
+	profiles map[string]extbridge.ConnectedProfile
+	maxConc  int
 }
 
 func (s *Server) profileLimits() profileLimits {
-	l := profileLimits{profiles: make(map[string]extbridge.ConnectedProfile)}
+	maxConc := protocol.DefaultPoolMaxConcurrentPerAccount
+	if pool := s.resolveAccountPool(); pool != nil {
+		if v := pool.Policy().MaxConcurrentPerAccount; v > 0 {
+			maxConc = v
+		}
+	}
+	if maxConc > protocol.MaxPoolConcurrentPerAccount {
+		maxConc = protocol.MaxPoolConcurrentPerAccount
+	}
+	l := profileLimits{
+		profiles: make(map[string]extbridge.ConnectedProfile),
+		maxConc:  maxConc,
+	}
 	if br := s.resolveAccountExtBridge(); br != nil {
 		st := br.Status()
 		if !st.Connected {
 			return l
 		}
-		l.serverBuild = st.ServerBuildID
 		for _, p := range st.Profiles {
 			l.profiles[p.ProfileID] = p
-		}
-	}
-	if s.paths.ConfigDir == "" || l.serverBuild == "" {
-		return l
-	}
-	path := filepath.Join(s.paths.ConfigDir, "verified-capacity.json")
-	if st, err := os.Stat(path); err == nil && st.Size() <= 4<<20 {
-		if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &l.report) == nil && !l.report.HardStop {
-			l.verifiedAt = st.ModTime().UTC().Format(time.RFC3339)
 		}
 	}
 	return l
@@ -62,45 +45,27 @@ func (l profileLimits) verifiedBuild(a protocol.WebLLMAccount) bool {
 	return l.profiles[nonEmptyStr(a.ProfileID, "default")].BuildVerified
 }
 
+func (l profileLimits) effectiveMaxConc() int {
+	if l.maxConc <= 0 {
+		return protocol.DefaultPoolMaxConcurrentPerAccount
+	}
+	if l.maxConc > protocol.MaxPoolConcurrentPerAccount {
+		return protocol.MaxPoolConcurrentPerAccount
+	}
+	return l.maxConc
+}
+
 func (l profileLimits) limit(a protocol.WebLLMAccount) int {
 	pid := nonEmptyStr(a.ProfileID, "default")
 	p := l.profiles[pid]
-	if !p.BuildVerified || a.BindingError != "" {
+	if !p.BuildVerified || a.BindingError != "" || !a.Enabled || a.VerificationRequired || a.IntroPage {
 		return 0
 	}
-	if l.verifiedAt == "" || !a.IsNeon || a.Layout == "" || a.VerificationRequired || a.IntroPage {
-		return 1
+	switch a.Status {
+	case protocol.AccountStatusCooldown, protocol.AccountStatusExhausted, protocol.AccountStatusNeedsLogin, protocol.AccountStatusDisabled:
+		return 0
 	}
-	type group struct {
-		layout, probe, environment, topology, cohort string
-		lanes                                        int
-	}
-	loads := make(map[group]map[string]bool)
-	for _, r := range l.report.Cumulative {
-		c := r.Config
-		if c.AccountID != a.ID || c.ProfileID != pid || c.AuthUser != a.AuthUser || c.Plan != a.Plan ||
-			c.BuildID != l.serverBuild || c.ExtensionBuildID != p.BuildID || c.BrowserVersion != p.BrowserVersion ||
-			c.Layout != a.Layout || len(c.ProbeSHA256) != 64 || len(r.Cohort) != 64 || r.Suite != "gradient" || r.HardStop ||
-			!r.ReleaseEligible || r.Admitted < 20 || r.FirstSuccess > r.Admitted || r.FirstSuccess*20 < 19*r.Admitted || r.CompletedWaves < 3 {
-			continue
-		}
-		var profiles, lanes int
-		if _, err := fmt.Sscanf(r.Topology, "%dx%d", &profiles, &lanes); err != nil || profiles < 1 || (lanes != 2 && lanes != 4) || profiles*lanes > 8 || r.PeakInFlight != profiles*lanes {
-			continue
-		}
-		g := group{c.Layout, c.ProbeSHA256, c.Environment, r.Topology, r.Cohort, lanes}
-		if loads[g] == nil {
-			loads[g] = map[string]bool{}
-		}
-		loads[g][r.Load] = true
-	}
-	limit := 1
-	for g, tests := range loads {
-		if tests["echo44"] && tests["echo3704"] && tests["echo4000"] && tests["mp3"] && tests["midi-mp3"] && tests["read3"] {
-			limit = max(limit, g.lanes)
-		}
-	}
-	return limit
+	return l.effectiveMaxConc()
 }
 
 func (s *Server) reserveURL(slot, target string) (webLLMAccountSelection, error) {
@@ -148,4 +113,77 @@ func (s *Server) reserveAccount(slot, preferred string, probeLanes int) (protoco
 		return protocol.WebLLMAccount{}, "", err
 	}
 	return a, protocol.GeminiURLForAuthUser(a.AuthUser), nil
+}
+
+// reserveAccountWithWake reserves a worker slot and silently wakes offline healthy Pro profiles
+// on demand when an explicit target is offline or online capacity is exhausted.
+func (s *Server) reserveAccountWithWake(ctx context.Context, slot, preferred string, probeLanes int) (protocol.WebLLMAccount, string, error) {
+	preferred = strings.TrimSpace(preferred)
+	pool := s.resolveAccountPool()
+	br := s.resolveAccountExtBridge()
+
+	// 1. If the caller explicitly targeted an offline healthy eligible account, wake its profile first.
+	if preferred != "" && pool != nil && br != nil {
+		if acct, ok := pool.Get(preferred); ok && acct.Enabled && acct.BindingError == "" && !acct.IntroPage && !acct.VerificationRequired {
+			if !(pool.Policy().SkipFree && protocol.NormalizeAccountPlan(acct.Plan) == protocol.AccountPlanFree) {
+				pid := strings.TrimSpace(acct.ProfileID)
+				if pid != "" && !strings.EqualFold(pid, "default") && !isProfileConnected(br, pid) {
+					wakeCtx, cancel := context.WithTimeout(ctx, profileWakeTimeout)
+					_ = s.ensureProfileConnected(wakeCtx, pid)
+					cancel()
+				}
+			}
+		}
+	}
+
+	a, target, err := s.reserveAccount(slot, preferred, probeLanes)
+	if err == nil || preferred != "" || probeLanes > 0 || pool == nil || br == nil {
+		return a, target, err
+	}
+
+	code := bridgeErrorCode(err)
+	if code != "EXT_NOT_CONNECTED" && code != "EXT_PROFILE_NOT_CONNECTED" && code != "ACCOUNT_AT_CAPACITY" {
+		return a, target, err
+	}
+
+	// 2. Manual strategy: wake the active account's offline profile if applicable.
+	pol := pool.Policy()
+	if pol.Strategy == protocol.PoolStrategyManual {
+		if acct, ok := pool.Get(pol.ActiveAccountID); ok && isHealthyWakeableProAccount(acct) {
+			pid := strings.TrimSpace(acct.ProfileID)
+			if pid != "" && !strings.EqualFold(pid, "default") && !isProfileConnected(br, pid) {
+				wakeCtx, cancel := context.WithTimeout(ctx, profileWakeTimeout)
+				woken := s.ensureProfileConnected(wakeCtx, pid)
+				cancel()
+				if woken {
+					return s.reserveAccount(slot, preferred, probeLanes)
+				}
+			}
+		}
+		return a, target, err
+	}
+
+	// 3. least_busy strategy: wake offline healthy Pro profiles on demand and retry reservation.
+	candidates := s.wakeableOfflineProAccounts()
+	tried := make(map[string]bool, len(candidates))
+	for _, cand := range candidates {
+		pid := strings.TrimSpace(cand.ProfileID)
+		key := strings.ToLower(pid)
+		if pid == "" || tried[key] {
+			continue
+		}
+		tried[key] = true
+		wakeCtx, cancel := context.WithTimeout(ctx, profileWakeTimeout)
+		woken := s.ensureProfileConnected(wakeCtx, pid)
+		cancel()
+		if !woken {
+			continue
+		}
+		if a2, target2, err2 := s.reserveAccount(slot, preferred, probeLanes); err2 == nil {
+			return a2, target2, nil
+		} else {
+			err = err2
+		}
+	}
+	return a, target, err
 }
