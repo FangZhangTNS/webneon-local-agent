@@ -1563,3 +1563,32 @@ test("prompt-file trailing newline trimmed by Gemini still acknowledges submissi
   assert.equal(res.ok, true);
   assert.equal(res.acknowledged, true);
 });
+
+test("Task Mode intermediate progress narration waits in needs_flush until final content or completion chrome appears", async () => {
+  const { body, el, adapter, send } = composer();
+  send.addEventListener("click", () => body.appendChild(el("user-query", {}, "solve")));
+  assert.equal((await adapter.sendPrompt("solve", "", "", 0)).ok, true);
+  const content = el("message-content", {}, "", [
+    el("p", {}, "Listening to your reference recording to prepare your response"),
+    el("p", {}, "Formulating your JSON prediction object for the task"),
+  ]);
+  const resp = body.appendChild(el("model-response", {}, "", [content]));
+  const mid = adapter.pollWorker(true);
+  assert.equal(mid.state, "needs_flush");
+  assert.equal(mid.progressNarration, true);
+  assert.equal(mid.hasResponseActions, false);
+
+  // Once final JSON content arrives, state transitions to done immediately even without chrome.
+  content.appendChild(el("p", {}, '{"answer": [1, 2, 3]}'));
+  const fin = adapter.pollWorker(true);
+  assert.equal(fin.state, "done");
+  assert.equal(fin.progressNarration, false);
+
+  // If only progress-shaped text appears alongside response actions, completion chrome unlocks done.
+  content.childNodes.pop();
+  resp.appendChild(el("div", { class: "response-actions" }, "Copy"));
+  const withActions = adapter.pollWorker(true);
+  assert.equal(withActions.state, "done");
+  assert.equal(withActions.hasResponseActions, true);
+  assert.equal(withActions.progressNarration, false);
+});

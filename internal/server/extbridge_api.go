@@ -788,7 +788,7 @@ func (s *Server) handleExtUpload(w http.ResponseWriter, r *http.Request) {
 	filename := filepath.Base(absPath)
 	mimeType := shellbridge.DetectUploadMimeType(filename, raw)
 
-	timeout := 90 * time.Second
+	timeout := 150 * time.Second
 	if req.TimeoutMs > 0 {
 		timeout = time.Duration(req.TimeoutMs) * time.Millisecond
 		if timeout > maxExtRPCTimeout {

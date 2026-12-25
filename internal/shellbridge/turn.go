@@ -24,8 +24,9 @@ type turnPoll struct {
 	HasStop       bool     `json:"hasStop"`
 	Thinking      bool     `json:"thinking"`
 	Waiting       bool     `json:"waiting"`
-	Generating    bool     `json:"generating"`
-	ActiveFetches int      `json:"activeFetches"`
+	Generating        bool     `json:"generating"`
+	ProgressNarration bool     `json:"progressNarration,omitempty"`
+	ActiveFetches     int      `json:"activeFetches"`
 	MsgLen        int      `json:"msgLen"`
 	MsgText       string   `json:"msgText"`
 	AllText       string   `json:"allText"`
@@ -266,6 +267,14 @@ func (st turnPoll) sample(interval, silentAfter time.Duration) (replySample, tim
 		}
 	} else if sample.text == "" {
 		grace = min(4*interval, 6*time.Second)
+	}
+	if st.ProgressNarration {
+		// Task Mode sub-step pauses can exceed a few poll intervals before the final
+		// answer streams. Extend quiet stability while keeping fast unit-test windows.
+		grace = max(grace, silentAfter)
+		if silentAfter >= time.Second {
+			grace = max(grace, 30*time.Second)
+		}
 	}
 	if strings.Contains(sample.text, "@@") {
 		if _, err := extractCommands(sample.text, true); errors.Is(err, errIncomplete) {

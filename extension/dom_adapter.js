@@ -82,6 +82,8 @@
     /limit reached|out of quota|usage limit|reached your limit|quota exceeded|too many requests|\u989d\u5ea6\u5df2\u7528\u5b8c|\u5df2\u8fbe\u5230.*\u4e0a\u9650/i;
   const TASK_LABEL_RE = /\bDescribe\b[^|]*\btasks?\b|\bEnter (?:a|your) task\b|(?:\u63cf\u8ff0|\u8f93\u5165)\s*(?:[\u4f60\u60a8]\u7684|\u4e00\u4e2a)?\s*\u4efb\u52a1/i;
   const WAITING_RE = /\bWaiting for (?:your )?input\b|(?:\u6b63\u5728)?\u7b49\u5f85[\u4f60\u60a8]\u7684?\u8f93\u5165/i;
+  const TASK_PROGRESS_LINE_RE = /^(?:Addressing|Adjusting|Aligning|Analyzing|Building|Calculating|Checking|Comparing|Compiling|Constructing|Converting|Decoding|Determining|Drafting|Estimating|Evaluating|Examining|Exploring|Extracting|Fetching|Formatting|Formulating|Generating|Identifying|Inspecting|Investigating|Listening|Loading|Mapping|Measuring|Parsing|Planning|Preparing|Processing|Reading|Refining|Rendering|Reviewing|Running|Scanning|Searching|Selecting|Summarizing|Synthesizing|Testing|Thinking|Translating|Updating|Validating|Verifying|Working|Writing)\b/i;
+  const RESPONSE_ACTIONS_SEL = 'message-actions, response-actions, .response-actions, .message-actions';
   const ACTIVE_FETCH_STALE_MS = 120000;
   const OUTSIDE_CHAT = 'nav, aside, bard-sidenav, [role="navigation"], [hidden], [aria-hidden="true"]';
   const DIALOG = 'dialog, [role="dialog"], [role="alertdialog"], mat-dialog-container';
@@ -2061,6 +2063,21 @@
         streaming:el.getAttribute('data-is-streaming')==='true', loading:el.matches('.loading-indicator'), thought:Boolean(el.closest('model-thoughts, thoughts-container, .thoughts-container')) })) };
   }
 
+  function hasTerminalResponseActions(resp, C) {
+    if (!resp) return false;
+    const nodes = [...resp.querySelectorAll(RESPONSE_ACTIONS_SEL)];
+    return nodes.some((el) => !el.closest('pre, code, model-thoughts, thoughts-container, .thoughts-container') && C.isVisibleEl(el));
+  }
+
+  function isTaskProgressNarration(msg) {
+    const raw = String(msg || "").trim();
+    if (!raw || raw.length > 2000) return false;
+    if (/[{}\[\]`]|^\s*(?:@@|[-*#>]|\d+\.)/m.test(raw)) return false;
+    const lines = raw.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    if (!lines.length || lines.length > 16) return false;
+    return lines.every((line) => line.length <= 200 && !/[.!?:;]$/.test(line) && TASK_PROGRESS_LINE_RE.test(line));
+  }
+
   function pollWorker(wantText) {
     const C = getContracts();
     const loc = getLoc();
@@ -2075,6 +2092,7 @@
     const respReady = Boolean(lastResp);
     const { message: msgTxt, fallback: cleanedAllTxt } = responseContent(lastResp);
     const { hasStop, thinking, waiting, hasDoneWord } = generationSignals(d, lastResp);
+    const hasResponseActions = hasTerminalResponseActions(lastResp, C);
     const alerts = [...d.querySelectorAll('[role="alert"], simple-snack-bar')]
       .filter((el) => !C.isInsideMessage(el) && C.isVisibleEl(el))
       .filter((el) => !QUOTA_RE.test(el.innerText)).map(() => "PAGE_ALERT");
@@ -2102,6 +2120,12 @@
     const text = msgTxt || cleanedAllTxt;
     const isDirective = /^\s*@@[A-Z]/m.test(text);
     const settled = !isDirective || (currentTurn && currentTurn.sample === text);
+    // Task Mode emits short present-participle progress lines between sub-steps while
+    // generation signals and active fetches briefly drop to zero. Hold them in needs_flush
+    // until final content, a Completed status word, or response footer actions appear.
+    const progressNarration = Boolean(
+      respReady && msgTxt && !hasDoneWord && !hasResponseActions && isTaskProgressNarration(msgTxt)
+    );
     if (currentTurn) {
       if (text) currentTurn.hasContent = true;
       currentTurn.sample = !thinking && !waiting && !activeFetches && isDirective ? text : "";
@@ -2109,7 +2133,7 @@
     let state = "running";
     if (waiting) state = "waiting_input";
     else if (!thinking && !activeFetches && settled) {
-      if (respReady && msgTxt) state = "done";
+      if (respReady && msgTxt) state = progressNarration ? "needs_flush" : "done";
       else if (respReady && cleanedAllTxt) state = "needs_flush";
       else if (respReady && hasDoneWord) state = "done";
       else if (!currentTurn && !uqCount && !resps.length) state = "idle";
@@ -2132,6 +2156,8 @@
       thinking,
       waiting,
       hasDoneWord,
+      hasResponseActions,
+      progressNarration,
       uqCount,
       respCount: resps.length,
       respReady,

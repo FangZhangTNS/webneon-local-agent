@@ -1139,6 +1139,39 @@ test("upload wait releases the active window; both targets must survive until su
   assert.equal(sent, false);
 });
 
+test("worker.uploadFile extends polling beyond 40 checks while an attachment preview is loading, but still times out at 40 when idle", async () => {
+  const { bg } = workers();
+  let polls = 0;
+  bg.execAdapter = async (_, name) => {
+    if (name === "uploadInject") return { ok: true, beforePreviewCount: 0, beforeImgCount: 0 };
+    if (name === "uploadCheck") {
+      polls++;
+      if (polls < 45) return { ready: false, loading: true, previewDelta: true, previewCount: 1 };
+      return { ready: true, loading: false, previewDelta: true, previewCount: 1, chips: ["target"] };
+    }
+    return { ok: true };
+  };
+  const okRes = await bg.dispatchRPC("worker.uploadFile", { slot: "a", filename: "large.flac", base64: "AA==" });
+  assert.equal(okRes.uploaded, true);
+  assert.equal(okRes.polls, 45);
+
+  const idleEnv = workers();
+  let idlePolls = 0;
+  idleEnv.bg.execAdapter = async (_, name) => {
+    if (name === "uploadInject") return { ok: true, beforePreviewCount: 0, beforeImgCount: 0 };
+    if (name === "uploadCheck") {
+      idlePolls++;
+      return { ready: false, loading: false, previewDelta: false, previewCount: 0 };
+    }
+    return { ok: true };
+  };
+  await assert.rejects(
+    idleEnv.bg.dispatchRPC("worker.uploadFile", { slot: "a", filename: "stuck.flac", base64: "AA==" }),
+    (err) => err.code === "UPLOAD_UNKNOWN" && /polls=40/.test(err.message)
+  );
+  assert.equal(idlePolls, 40);
+});
+
 test('inspection never returns a result from a replaced slot, even during a read-only call', async () => {
   const { bg, sessionStore } = workers();
   let inspections = 0;

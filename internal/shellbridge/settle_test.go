@@ -52,3 +52,24 @@ func TestBoundFollowupSettlesOnlyUnchangedBackgroundFetch(t *testing.T) {
 		})
 	}
 }
+
+func TestProgressNarrationExtendsQuietStabilityGrace(t *testing.T) {
+	st := turnPoll{
+		State:             "needs_flush",
+		ProgressNarration: true,
+		RespCount:         1,
+		UQCount:           1,
+		MsgText:           "Listening to your reference recording",
+	}
+	sample, grace, ok := st.sample(2500*time.Millisecond, DefaultSilentStableAfter)
+	if !ok || sample.text != st.MsgText || grace != 30*time.Second {
+		t.Fatalf("unexpected progress sample=%+v grace=%v ok=%v", sample, grace, ok)
+	}
+	st.State = "done"
+	st.ProgressNarration = false
+	st.MsgText = `{"ok":true}`
+	sample, grace, ok = st.sample(2500*time.Millisecond, DefaultSilentStableAfter)
+	if !ok || sample.text != st.MsgText || grace != 0 {
+		t.Fatalf("unexpected final sample=%+v grace=%v ok=%v", sample, grace, ok)
+	}
+}

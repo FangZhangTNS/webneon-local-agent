@@ -2837,8 +2837,12 @@ async function runRPC(method, params) {
       const beforePreviewCount = Number(injectRes.beforePreviewCount || 0);
       const beforeImgCount = Number(injectRes.beforeImgCount || 0);
       const stem = filename.replace(/\.[^.]+$/, "") || filename;
+      // Fail fast at 40 polls (~48s) if no preview appears, but allow up to 100 polls (~120s)
+      // when a preview is visible and still uploading large attachments over slow links.
+      const maxIdlePolls = 40;
+      const maxActivePolls = 100;
       let lastChk = {};
-      for (let poll = 0; poll < 40; poll++) {
+      for (let poll = 0; poll < maxActivePolls; poll++) {
         await sleep(1200);
         let chk;
         try {
@@ -2880,6 +2884,10 @@ async function runRPC(method, params) {
           )
         ) {
           return refuse('UPLOAD_FAILED', 'page rejected the attachment');
+        }
+        const activeUpload = Boolean(lastChk.loading || lastChk.previewDelta || evidence.previews > beforePreviewCount);
+        if (poll + 1 >= maxIdlePolls && !activeUpload) {
+          break;
         }
       }
       throw makeErr('UPLOAD_UNKNOWN', `UPLOAD_TIMEOUT: previews=${evidence.previews}, polls=${evidence.polls}`);

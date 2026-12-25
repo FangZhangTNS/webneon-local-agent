@@ -131,7 +131,7 @@ func readUpload(ctx context.Context, f io.Reader) ([]byte, error) {
 }
 
 // Both attachment paths share the same one-shot RPC budget. Leave room for
-// window queueing and injection before the 40 x 1.2s preview checks.
+// window queueing and injection before up to 100 x 1.2s active-upload preview checks.
 func (r *Runner) upload(ctx context.Context, slot, filename string, raw []byte) (map[string]any, error) {
 	if len(raw) == 0 {
 		return nil, &OpError{Code: "ATTACHMENT_INVALID_SIZE", Message: "empty upload"}
@@ -140,7 +140,7 @@ func (r *Runner) upload(ctx context.Context, slot, filename string, raw []byte) 
 		return nil, err
 	}
 	start := time.Now()
-	upCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	upCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
 	r.report("upload", fmt.Sprintf("stage=dispatch bytes=%d", len(raw)))
 	result, err := r.callWorker(upCtx, "worker.uploadFile", map[string]any{
