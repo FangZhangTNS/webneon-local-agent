@@ -1800,7 +1800,7 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
             (!dom.signedIn && dom.hydrated && attempt >= 2) ||
             (dom.layout && dom.signedIn && planResolved && attempt >= 3) ||
             (dom.layout && dom.signedIn && dom.email && attempt >= 10) ||
-            (dom.signedIn && !dom.isNeon && !dom.layout && attempt >= 2))
+            (dom.signedIn && dom.hydrated && !dom.isNeon && !dom.layout && attempt >= 8))
         ) {
           break;
         }
@@ -1882,7 +1882,7 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
             if (prep.mode) {
               dom.mode = prep.mode;
             }
-            if (!dom.plan || dom.plan === "unknown" || !dom.email) {
+            for (let r = 0; r < 3 && (!dom.plan || dom.plan === "unknown" || !dom.email); r++) {
               const refreshed = await probeGeminiTabDOM(verifyTabId, { ensureHook: false }).catch(() => null);
               if (refreshed) {
                 if (refreshed.plan && refreshed.plan !== "unknown") {
@@ -1895,6 +1895,9 @@ async function probeAuthUserSlot(authUser, sharedProbeWindowId = null) {
                 if (!dom.displayName && refreshed.displayName) {
                   dom.displayName = refreshed.displayName;
                 }
+              }
+              if ((!dom.plan || dom.plan === "unknown" || !dom.email) && r < 2) {
+                await sleep(500);
               }
             }
           }
