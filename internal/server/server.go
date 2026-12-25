@@ -285,6 +285,7 @@ func New(prefs *state.Prefs, token string, hooks Hooks, opts ...Options) (*Serve
 	mux.HandleFunc("/api/accounts/webllm/import", s.withAuth(s.handleAccountPoolImport))
 	mux.HandleFunc("/api/accounts/webllm/profiles", s.withAuth(s.handleAccountPoolProfiles))
 	mux.HandleFunc("/api/accounts/webllm/profiles/launch", s.withAuth(s.handleAccountPoolLaunchProfile))
+	mux.HandleFunc("/api/accounts/webllm/wake", s.withAuth(s.handleAccountPoolWake))
 	mux.HandleFunc("/api/accounts/webllm/bind", s.withAuth(s.handleAccountPoolBind))
 	mux.HandleFunc("/api/accounts/webllm/release", s.withAuth(s.handleAccountPoolRelease))
 	mux.HandleFunc("/api/accounts/webllm/clear-cooldown", s.withAuth(s.handleAccountPoolClearCooldown))

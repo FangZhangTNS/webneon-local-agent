@@ -206,9 +206,11 @@ func TestAutoWakeOfflineProProfileOnDispatchAndWakeAPI(t *testing.T) {
 		t.Fatalf("expected 5th slot to auto-wake acct-pro-16, got %+v err=%v", acct5, err)
 	}
 
-	// Explicit /api/accounts/webllm/wake with allPro=true wakes remaining offline chrome-profile-18.
+	// Explicit /api/accounts/webllm/wake via full server mux wakes remaining offline chrome-profile-18.
 	rr := httptest.NewRecorder()
-	s.handleAccountPoolWake(rr, httptest.NewRequest(http.MethodPost, "/api/accounts/webllm/wake", strings.NewReader(`{"allPro":true,"timeoutSec":5}`)))
+	req := httptest.NewRequest(http.MethodPost, "/api/accounts/webllm/wake", strings.NewReader(`{"allPro":true,"timeoutSec":5}`))
+	req.Header.Set("Authorization", "Bearer "+s.Token())
+	s.httpServer.Handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("wake API failed: %d %s", rr.Code, rr.Body.String())
 	}

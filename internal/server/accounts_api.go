@@ -100,6 +100,7 @@ func (s *Server) accountPoolSnapshot() protocol.AccountPoolSnapshot {
 	if maxConc > protocol.MaxPoolConcurrentPerAccount {
 		maxConc = protocol.MaxPoolConcurrentPerAccount
 	}
+	br := s.resolveAccountExtBridge()
 	for i := range snap.Accounts {
 		a := &snap.Accounts[i]
 		a.Progress = progress[a.ID]
@@ -118,7 +119,7 @@ func (s *Server) accountPoolSnapshot() protocol.AccountPoolSnapshot {
 		if isHealthyWakeableProAccount(*a) {
 			if a.VerifiedConcurrency > 0 {
 				snap.Stats.TotalProCapacity += a.VerifiedConcurrency
-			} else {
+			} else if !isProfileConnected(br, a.ProfileID) {
 				pid := strings.ToLower(strings.TrimSpace(a.ProfileID))
 				if pid != "" && pid != "default" && wakeableProfiles[pid] {
 					snap.Stats.TotalProCapacity += maxConc
