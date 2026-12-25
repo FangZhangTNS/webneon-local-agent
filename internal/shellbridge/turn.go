@@ -15,26 +15,26 @@ import (
 
 type turnPoll struct {
 	workerBinding
-	State         string   `json:"state"`
-	Alerts        []string `json:"alerts"`
-	RespCount     int      `json:"respCount"`
-	UQCount       int      `json:"uqCount"`
-	RespReady     *bool    `json:"respReady"`
-	ResponseBound *bool    `json:"responseBound"`
-	HasStop       bool     `json:"hasStop"`
-	Thinking      bool     `json:"thinking"`
-	Waiting       bool     `json:"waiting"`
+	State             string   `json:"state"`
+	Alerts            []string `json:"alerts"`
+	RespCount         int      `json:"respCount"`
+	UQCount           int      `json:"uqCount"`
+	RespReady         *bool    `json:"respReady"`
+	ResponseBound     *bool    `json:"responseBound"`
+	HasStop           bool     `json:"hasStop"`
+	Thinking          bool     `json:"thinking"`
+	Waiting           bool     `json:"waiting"`
 	Generating        bool     `json:"generating"`
 	ProgressNarration bool     `json:"progressNarration,omitempty"`
 	ActiveFetches     int      `json:"activeFetches"`
-	MsgLen        int      `json:"msgLen"`
-	MsgText       string   `json:"msgText"`
-	AllText       string   `json:"allText"`
+	MsgLen            int      `json:"msgLen"`
+	MsgText           string   `json:"msgText"`
+	AllText           string   `json:"allText"`
 }
 
 func (r *Runner) pollWorker(ctx context.Context, slot string) (turnPoll, error) {
 	var st turnPoll
-	raw, err := r.callWorker(ctx, "worker.poll", map[string]any{"slot": slot, "includeText": true, "activate": false, "readOnly": true})
+	raw, err := r.callWorkerWithTimeout(ctx, rpcTimeoutOrDefault(r.pollRPCTimeout, DefaultPollRPCTimeout), "worker.poll", map[string]any{"slot": slot, "includeText": true, "activate": false, "readOnly": true})
 	if err != nil {
 		return st, err
 	}
@@ -163,6 +163,7 @@ func (r *Runner) submit(ctx context.Context, slot, prompt string, submitBefore t
 		BaseUQCount   *int  `json:"baseUQCount"`
 	}
 	start := time.Now()
+	retrySelfDraft := false
 	for attempt := 1; ; attempt++ {
 		if err := budgetErr(ctx); err != nil {
 			return base, false, err
@@ -177,7 +178,11 @@ func (r *Runner) submit(ctx context.Context, slot, prompt string, submitBefore t
 		if err := budgetErr(ctx); err != nil {
 			return base, false, err
 		}
-		raw, err := r.callWorker(ctx, "worker.send", map[string]any{"slot": slot, "prompt": prompt})
+		sendParams := map[string]any{"slot": slot, "prompt": prompt}
+		if retrySelfDraft {
+			sendParams["selfDraft"] = true
+		}
+		raw, err := r.callWorkerWithTimeout(ctx, rpcTimeoutOrDefault(r.sendRPCTimeout, DefaultSendRPCTimeout), "worker.send", sendParams)
 		if err != nil {
 			code := rpcCode(err)
 			if attempt == 1 && (code == "NO_TEXTBOX" || code == "MODE_SWITCHER_MISSING") {
@@ -186,7 +191,21 @@ func (r *Runner) submit(ctx context.Context, slot, prompt string, submitBefore t
 				}
 				continue
 			}
-			if code == "SUBMIT_UNKNOWN" || code == "SEND_NOT_SUBMITTED" || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			if attempt == 1 && code == "SEND_BTN_UNAVAILABLE" && edgeSupported &&
+				r.binding.Generation > 0 && r.binding.TabID > 0 && r.binding.WindowID > 0 {
+				r.report("submit", "send button unavailable on hidden tab; painting edge frame and retrying once")
+				show := r.edgeShow
+				if show == nil {
+					show = showWorkerEdge
+				}
+				if edgeErr := r.renderAtEdgeRecovery(ctx, slot, r.pendingAttachments, show); edgeErr != nil {
+					r.log("stderr", fmt.Sprintf("worker.edgeRender recovery failed: %v", edgeErr))
+					return base, false, fmt.Errorf("worker.send: %w", err)
+				}
+				retrySelfDraft = true
+				continue
+			}
+			if code == "SUBMIT_UNKNOWN" || code == "SEND_NOT_SUBMITTED" || code == "EXT_TIMEOUT" || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				r.report("submit_unknown", "code="+code)
 				return base, false, unknownReceipt("SUBMIT_UNKNOWN", err)
 			}
@@ -203,6 +222,7 @@ func (r *Runner) submit(ctx context.Context, slot, prompt string, submitBefore t
 		}
 		break
 	}
+	r.pendingAttachments = 0
 	if err := r.binding.observe(sent.workerBinding); err != nil {
 		return base, false, unknownReceipt("SUBMIT_UNKNOWN", err)
 	}

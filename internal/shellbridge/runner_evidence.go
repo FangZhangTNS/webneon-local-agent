@@ -162,6 +162,7 @@ func (r *Runner) upload(ctx context.Context, slot, filename string, raw []byte) 
 		return nil, err
 	}
 	polls, _ := up["polls"].(float64)
+	r.pendingAttachments++
 	r.report("upload", fmt.Sprintf("stage=ready polls=%d uploadMs=%d", int(polls), time.Since(start).Milliseconds()))
 	return up, nil
 }

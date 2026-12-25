@@ -1353,3 +1353,52 @@ test("silent no-window account probe preserves lone anchor window and refreshes 
   assert.deepEqual(removed, [], "lone anchor window tab must not be removed");
   assert.deepEqual(updated, [{ id: 701, url: "about:blank" }]);
 });
+
+test("worker.prepareNeon does not prematurely reload during quillPending settle window", async () => {
+  const { bg, chromeMock: c, sessionStore: s } = workers();
+  s.slots.d.ownsWindow = true;
+  let reloads = 0;
+  let calls = 0;
+  c.tabs.reload = async () => { reloads++; };
+  bg.renderingStats = async () => ({ failedScripts: 0 });
+  bg.execAdapter = async (_id, method) => {
+    assert.equal(method, "prepareNeon");
+    calls++;
+    if (calls <= 10) {
+      return { isTaskMode: true, isNeon: true, mode: "GeminiNeon", quillPending: true, quillStart: true };
+    }
+    return { isTaskMode: true, isNeon: true, mode: "GeminiNeon", quillPending: false, quillStart: true };
+  };
+  const res = await bg.dispatchRPC("worker.prepareNeon", { slot: "d", maxAttempts: 16 });
+  assert.equal(res.ready, true);
+  assert.equal(reloads, 0, "quillPending settle must not trigger a destructive tab reload");
+  assert.equal(calls, 11);
+});
+
+test("worker.edgeRender recovery allows painting an existing conversation tab while default mode still blocks it", async () => {
+  const { bg, chromeMock: c, sessionStore: s } = workers();
+  Object.assign(s.slots.d, { ownsWindow: true, chatId: "conv12345678" });
+  const tab = { id: 4, windowId: 20, active: true, url: "https://gemini.google.com/app/conv12345678", pendingUrl: "" };
+  c.tabs.get = async () => tab;
+  c.windows.get = async () => ({ id: 20, state: "minimized", focused: false, tabs: [tab] });
+  let capturedArgs = null;
+  bg.execAdapter = async (_id, method, args) => {
+    assert.equal(method, "edgeRender");
+    capturedArgs = args;
+    return args[0] === "arm" ? { armed: true } : { ready: true, frame: true };
+  };
+  await assert.rejects(
+    bg.dispatchRPC("worker.edgeRender", { slot: "d", generation: 103, phase: "arm", marker: "a".repeat(32) }),
+    { code: "WORKER_PAGE_CHANGED" }
+  );
+  const arm = await bg.dispatchRPC("worker.edgeRender", {
+    slot: "d", generation: 103, phase: "arm", marker: "a".repeat(32), recovery: true,
+  });
+  assert.equal(arm.armed, true);
+  assert.equal(capturedArgs[4], true);
+  const fin = await bg.dispatchRPC("worker.edgeRender", {
+    slot: "d", generation: 103, phase: "finish", marker: "a".repeat(32), recovery: true,
+  });
+  assert.equal(fin.ready, true);
+  assert.equal(fin.frame, true);
+});

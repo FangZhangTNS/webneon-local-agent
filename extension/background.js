@@ -2653,6 +2653,7 @@ async function runRPC(method, params) {
       return withWindowOp(info.windowId, params, async () => {
         const current = await validateWorker(slot, info, params);
         const count = params.attachmentCount ?? 0;
+        const recovery = Boolean(params.recovery);
         const names = uploadNames(slot, current);
         if (!Number.isSafeInteger(count) || count !== names.length || count !== (current.uploadCount || 0) ||
             (count && (!current.edgeExclusive || current.needsViewport))) {
@@ -2665,15 +2666,18 @@ async function runRPC(method, params) {
         const checkWindow = async binding => {
           const win = await chrome.windows.get(binding.windowId, {populate:true});
           const tab = win.tabs?.[0];
-          if (!binding.ownsWindow || binding.chatId || win.id !== binding.windowId || !isBackgroundWindow(win) ||
+          const pathRe = recovery ? /^\/(?:u\/\d+\/)?app(?:\/[a-zA-Z0-9_-]{8,})?\/?$/ : /^\/(?:u\/\d+\/)?app\/?$/;
+          if (!binding.ownsWindow || (!recovery && binding.chatId) || win.id !== binding.windowId || !isBackgroundWindow(win) ||
               win.tabs?.length !== 1 || !tab.active || tab.pendingUrl || !matchesManagedPage(tab, binding) ||
-              !/^\/(?:u\/\d+\/)?app\/?$/.test(new URL(tab.url).pathname)) {
+              !pathRe.test(new URL(tab.url).pathname)) {
             throw makeErr('WORKER_PAGE_CHANGED', 'rendering requires an exclusive minimized app tab');
           }
           checkBudget(params);
         };
         await checkWindow(current);
-        const result = await execAdapter(info.tabId, 'edgeRender', [phase,marker,Boolean(current.needsViewport),names]);
+        const result = await execAdapter(info.tabId, 'edgeRender', recovery
+          ? [phase, marker, Boolean(current.needsViewport), names, true]
+          : [phase, marker, Boolean(current.needsViewport), names]);
         await checkWindow(await validateWorker(slot, info, params));
         if (result?.code) throw makeErr(result.code, 'worker rendering could not be verified');
         if (phase === 'arm' && result?.armed === true) {
@@ -2832,11 +2836,6 @@ async function runRPC(method, params) {
         }
         if (st.quillPending) {
           readyChecks = 0;
-          if (i === 8 && reloads < 1 && !info.uploadCount) {
-            reloads++;
-            await reload();
-            continue;
-          }
           await sleep(500);
           continue;
         }
@@ -3079,9 +3078,10 @@ async function runRPC(method, params) {
       if (info.submitUnknown) throw makeErr("SUBMIT_UNKNOWN", "previous submission requires review");
       const names = uploadNames(slot, info);
       if ((info.uploadCount || 0) !== names.length) throw makeErr("UPLOAD_UNKNOWN", "attachment state requires review");
+      const allowSelfDraft = Boolean(params.selfDraft);
       return withActiveWorker(slot, info, params, async () => {
         let gate = null;
-        const checkGate = () => execAdapter(info.tabId, 'sendGate', [null, true]);
+        const checkGate = () => execAdapter(info.tabId, 'sendGate', [null, !allowSelfDraft]);
         const isTransientSendGate = (g) =>
           Boolean(
             g &&
@@ -3199,52 +3199,13 @@ async function runRPC(method, params) {
         try {
           checkBudget(params);
           turnRequests.set(info.tabId, { generation: info.generation, generationRequest: false, batchRequests: 0 });
-          sent = await execAdapter(info.tabId, "sendPrompt", [
-            prompt, headFp, tailFp, gate.uqCount, params.deadlineUnixMs || 0, names, true,
-          ]);
+          sent = await execAdapter(info.tabId, "sendPrompt", allowSelfDraft
+            ? [prompt, headFp, tailFp, gate.uqCount, params.deadlineUnixMs || 0, names, true, true]
+            : [prompt, headFp, tailFp, gate.uqCount, params.deadlineUnixMs || 0, names, true]);
         } catch (_) {
           throw makeErr("SUBMIT_UNKNOWN", "submission receipt unavailable");
         } finally {
           recordTurnRequests(info, evidence);
-        }
-        // Safe single-reload recovery when an occluded existing-conversation tab leaves the send button frozen
-        // without ever clicking Send (sent.triggered is strictly false, zero double-submit risk).
-        if (sent?.ok === false && !sent.triggered && (sent.reason || sent.code) === "SEND_BTN_UNAVAILABLE" && !names.length) {
-          try {
-            const curTab = await chrome.tabs.get(info.tabId).catch(() => null);
-            const curUrl = (curTab && curTab.url) || "";
-            if (/^https:\/\/gemini\.google\.com\//i.test(curUrl) && Boolean(extractChatIdFromUrl(curUrl))) {
-              await updateBinding(slot, info, { submitUnknown: false, draftReview: "" });
-              await chrome.tabs.reload(info.tabId);
-              await waitTabComplete(info.tabId, 20000);
-              await sleep(1200);
-              let retryGate = null;
-              for (let a = 0; a < 8; a++) {
-                retryGate = await checkGate();
-                if (retryGate && (retryGate.ok || retryGate.code === "EDITOR_DRAFT_RETAINED")) break;
-                if (!isTransientSendGate(retryGate) || a >= 7) break;
-                await sleep(500);
-              }
-              const retrySelfDraft = retryGate?.code === "EDITOR_DRAFT_RETAINED";
-              if ((retryGate?.ok || retrySelfDraft) && Number(retryGate.uqCount || 0) === evidence.beforeQueries) {
-                await requireBackgroundWindow(info.windowId);
-                await guardPageAction(slot, info, params, { submitUnknown: true }, { submitUnknown: false });
-                try {
-                  checkBudget(params);
-                  turnRequests.set(info.tabId, { generation: info.generation, generationRequest: false, batchRequests: 0 });
-                  sent = await execAdapter(info.tabId, "sendPrompt", [
-                    prompt, headFp, tailFp, retryGate.uqCount, params.deadlineUnixMs || 0, names, true, retrySelfDraft,
-                  ]);
-                } catch (_) {
-                  throw makeErr("SUBMIT_UNKNOWN", "submission receipt unavailable after reload retry");
-                } finally {
-                  recordTurnRequests(info, evidence);
-                }
-              }
-            }
-          } catch (retryErr) {
-            if (retryErr?.code === "SUBMIT_UNKNOWN") throw retryErr;
-          }
         }
         evidence.boxLeft = Number(sent?.boxLeft ?? sent?.boxLen ?? 0);
         if (sent?.edit) {

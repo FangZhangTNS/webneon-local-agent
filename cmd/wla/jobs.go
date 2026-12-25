@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -478,12 +479,26 @@ func cmdJobsLogs(opts globalOpts, args []string) error {
 	}
 }
 
+const defaultJobsWaitTimeoutSec = 600
+
+func defaultWaitTimeoutSeconds() int {
+	raw := strings.TrimSpace(os.Getenv("WLA_WAIT_TIMEOUT_SEC"))
+	if raw == "" {
+		return defaultJobsWaitTimeoutSec
+	}
+	sec, err := strconv.Atoi(raw)
+	if err != nil || sec < 0 {
+		return defaultJobsWaitTimeoutSec
+	}
+	return sec
+}
+
 func cmdJobsWait(opts globalOpts, args []string) error {
 	fs := newFlagSet("jobs wait")
 	request := fs.String("request-id", "", "resolve a request ID instead of a job ID")
 	wait := fs.Duration("wait-timeout", 0, "observation time limit (e.g. 30s); does not cancel the job")
 	pollMS := fs.Int("poll", 1000, "poll interval in milliseconds")
-	timeoutSec := fs.Int("timeout", 0, "optional wait timeout in seconds (0 = no client timeout)")
+	timeoutSec := fs.Int("timeout", defaultWaitTimeoutSeconds(), "wait timeout in seconds (default 600; 0 = no client timeout)")
 	showLogs := fs.Bool("logs", false, "stream incremental phase/step logs to stderr while waiting")
 	verbose := fs.Bool("verbose", false, "with --logs, include raw poll diag and partial streaming fragments")
 	if err := parseArgs(fs, args); err != nil {
@@ -493,10 +508,16 @@ func cmdJobsWait(opts globalOpts, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *pollMS < 0 || *pollMS > 3600000 || *wait < 0 || *timeoutSec < 0 || int64(*timeoutSec) > int64((1<<63-1)/time.Second) || (*timeoutSec != 0 && *wait != 0) {
+	timeoutExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "timeout" {
+			timeoutExplicit = true
+		}
+	})
+	if *pollMS < 0 || *pollMS > 3600000 || *wait < 0 || *timeoutSec < 0 || int64(*timeoutSec) > int64((1<<63-1)/time.Second) || (timeoutExplicit && *wait != 0) {
 		return fmt.Errorf("invalid poll interval or conflicting wait timeouts")
 	}
-	if *timeoutSec > 0 {
+	if *wait == 0 && *timeoutSec > 0 {
 		*wait = time.Duration(*timeoutSec) * time.Second
 	}
 	cli, err := opts.client()
@@ -534,6 +555,9 @@ func observeJobOutput(opts globalOpts, cli *ipc.Client, q url.Values, requestID 
 	}
 
 	logSeq := 0
+	const heartbeatInterval = 30 * time.Second
+	lastHeartbeatAt := time.Now()
+	lastPhaseKey := ""
 	for {
 		if expired() {
 			return waitError()
@@ -615,6 +639,17 @@ func observeJobOutput(opts globalOpts, cli *ipc.Client, q url.Values, requestID 
 			return nil
 		}
 		delay := poll
+		if !opts.jsonOut {
+			phaseKey := fmt.Sprintf("%d:%s:%d", job.Turn, job.Phase, job.OpsExecuted)
+			if phaseKey != lastPhaseKey {
+				lastPhaseKey = phaseKey
+				lastHeartbeatAt = time.Now()
+			} else if time.Since(lastHeartbeatAt) >= heartbeatInterval {
+				lastHeartbeatAt = time.Now()
+				fmt.Fprintf(os.Stderr, "[wla] job=%s status=running turn=%d phase=%s ops=%d elapsed=%s\n",
+					job.ID, job.Turn, job.Phase, job.OpsExecuted, formatDurationShort(job.ElapsedMs))
+			}
+		}
 		if !deadline.IsZero() {
 			delay = min(delay, time.Until(deadline))
 		}

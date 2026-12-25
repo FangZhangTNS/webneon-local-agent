@@ -698,7 +698,11 @@ func cmdRun(opts globalOpts, args []string) error {
 			return runSubmitError(opts, true, *requestID, fmt.Errorf("missing job ID or mismatched request ID"))
 		}
 		if !*async {
-			return observeJob(opts, cli, url.Values{"id": {id}}, *requestID, wait, time.Second, false, false, validate)
+			observeTimeout := wait
+			if observeTimeout == 0 && *timeoutSec > 0 {
+				observeTimeout = time.Duration(*timeoutSec) * time.Second
+			}
+			return observeJob(opts, cli, url.Values{"id": {id}}, *requestID, observeTimeout, time.Second, false, false, validate)
 		}
 	}
 	if *async {

@@ -1664,3 +1664,144 @@ test("benign informational Got-it/Learn-more modal returns GEMINI_NOTICE_PENDING
   assert.equal(adapter.edgeRender("arm", "b".repeat(32), true).code, "WORKER_PAGE_CHANGED");
   detach(permDlg);
 });
+
+test("uploadCheck matches ellipsized and truncated long filenames while rejecting mismatches and ambiguous prefixes", async () => {
+  const longName = "wla_pack_bundle_20261225_very_long_audit_report.txt";
+  const longStem = "wla_pack_bundle_20261225_very_long_audit_report";
+  for (const [cardText, expectReady] of [
+    ["TXT\nwla_pack_bundle_2026...\nRemove wla_pack_bundle_2026...", true],
+    ["TXT\nwla_pack_bundle_2026\u2026\nRemove wla_pack_bundle_2026\u2026", true],
+    ["TXT\nwla_pack_...report\nRemove wla_pack_...report", true],
+    ["TXT\nwla_pack_bundle_2026122\nRemove wla_pack_bundle_2026122", true],
+    ["PDF\nwla_pack_bundle_2026...", false],
+    ["TXT\nother_file_name_2026...", false],
+  ]) {
+    const { adapter, area, el } = composer();
+    await adapter.uploadInject(longName, "text/plain", "aGVsbG8=");
+    area.appendChild(el("uploader-file-preview", {}, cardText));
+    const chk = adapter.uploadCheck(longStem, longName, 0, 0);
+    assert.equal(chk.ready, expectReady, cardText);
+    assert.equal(adapter.verifyUploads([longName]).ok, expectReady, cardText);
+  }
+
+  // Two distinct uploads sharing the same truncated prefix must be rejected as ambiguous.
+  const { adapter, area, el } = composer();
+  const fileA = "wla_pack_bundle_shared_prefix_alpha.txt";
+  const fileB = "wla_pack_bundle_shared_prefix_beta.txt";
+  await adapter.uploadInject(fileA, "text/plain", "YQ==");
+  await adapter.uploadInject(fileB, "text/plain", "Yg==");
+  area.appendChild(el("uploader-file-preview", {}, "TXT\nwla_pack_bundle_shared_..."));
+  assert.equal(adapter.uploadCheck("wla_pack_bundle_shared_prefix_alpha", fileA, 0, 0).ready, false);
+  assert.equal(adapter.verifyUploads([fileA, fileB]).ok, false);
+});
+
+test("reuseSelfDraft never deletes the last prompt character when probe insertText is ignored", async () => {
+  const { adapter, box, send, body, el, documentObj, windowObj, clicks } = composer();
+  const prompt = "a".repeat(6084);
+  box.isContentEditable = true;
+  box.className = "ql-editor";
+  box.innerText = prompt;
+  documentObj.activeElement = box;
+  documentObj.visibilityState = "hidden";
+  send.focus = () => { documentObj.activeElement = send; };
+  windowObj.getSelection = () => ({
+    selectAllChildren() {},
+    collapseToEnd() {},
+    anchorNode: box,
+    focusNode: box,
+    isCollapsed: true,
+  });
+  let deletes = 0;
+  documentObj.execCommand = (cmd) => {
+    if (cmd === "insertText") return false; // Simulate Quill ignoring trailing probe space.
+    if (cmd === "delete") {
+      deletes++;
+      box.innerText = box.innerText.slice(0, -1);
+      return true;
+    }
+    return false;
+  };
+  send.addEventListener("click", () => {
+    body.appendChild(el("user-query", {}, "", [el("div", { class: "query-text" }, box.innerText)]));
+    box.innerText = "";
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0, 0, [], true, true);
+  assert.equal(deletes, 0, "delete must not run if probe insertText did not lengthen box text");
+  assert.equal(sent.ok, true, sent.reason);
+  assert.equal(sent.acknowledged, true);
+  assert.deepEqual(clicks, ["click"]);
+});
+
+test("empty focused Quill editor with null selection collapses caret into box for nativeQuill insertText", async () => {
+  const { adapter, box, send, body, el, documentObj, windowObj, clicks } = composer();
+  const prompt = "x".repeat(6200);
+  box.isContentEditable = true;
+  box.className = "ql-editor";
+  documentObj.activeElement = box;
+  documentObj.visibilityState = "hidden";
+  const sel = {
+    isCollapsed: false,
+    anchorNode: null,
+    focusNode: null,
+    selectAllChildren(node) {
+      this.anchorNode = node;
+      this.focusNode = node;
+    },
+    collapseToEnd() {
+      this.isCollapsed = true;
+    },
+  };
+  windowObj.getSelection = () => sel;
+  let inserts = 0;
+  documentObj.execCommand = (cmd, _, text) => {
+    if (cmd === "insertText") {
+      inserts++;
+      box.innerText = text;
+      box.dispatchEvent({ type: "input" });
+      return true;
+    }
+    return false;
+  };
+  box.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      body.appendChild(el("user-query", {}, "", [el("div", { class: "query-text" }, box.innerText)]));
+      box.innerText = "";
+    }
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0, 0, [], true);
+  assert.equal(inserts, 1);
+  assert.equal(sent.ok, true, sent.reason);
+  assert.equal(sent.edit.nativeQuill, true);
+  assert.deepEqual(clicks, ["keydown"]);
+});
+
+test("edgeRender recovery paints an existing conversation tab with an unsent draft while default mode still rejects it", () => {
+  const { adapter, box, body, el, documentObj: d, windowObj: w, sandbox } = composer();
+  sandbox.setTimeout = () => 1;
+  box.className = "ql-editor";
+  box.isContentEditable = true;
+  box.innerText = "unsent long prompt";
+  d.visibilityState = "hidden";
+  d.readyState = "complete";
+  d.timeline = { currentTime: 100 };
+  w.innerWidth = 900;
+  w.innerHeight = 600;
+  w.performance = {
+    now: () => 200,
+    getEntriesByType: (type) => (type === "paint" ? [{ name: "first-contentful-paint", startTime: 50 }] : []),
+  };
+  body.appendChild(el("user-query", {}, "turn 1"));
+  body.appendChild(el("model-response", {}, "", [el("message-content", {}, "reply 1")]));
+
+  assert.equal(adapter.edgeRender("arm", "a".repeat(32), false, []).code, "WORKER_PAGE_CHANGED");
+
+  let frame;
+  w.requestAnimationFrame = (fn) => { frame = fn; return 1; };
+  const arm = adapter.edgeRender("arm", "b".repeat(32), false, [], true);
+  assert.equal(arm.armed, true);
+  assert.equal(typeof frame, "function");
+  frame();
+  const fin = adapter.edgeRender("finish", "b".repeat(32), false, [], true);
+  assert.equal(fin.ready, true);
+  assert.equal(fin.frame, true);
+});

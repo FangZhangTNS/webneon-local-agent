@@ -57,8 +57,19 @@ func edgeFailure() error {
 }
 
 func (r *Runner) renderAtEdge(ctx context.Context, slot string, attachmentCount int, show func(context.Context, string) error) error {
-	if r.binding.Generation <= 0 || r.binding.TabID <= 0 || r.binding.WindowID <= 0 || r.binding.ConvID != "" {
+	return r.renderAtEdgeWithOptions(ctx, slot, attachmentCount, false, show)
+}
+
+func (r *Runner) renderAtEdgeRecovery(ctx context.Context, slot string, attachmentCount int, show func(context.Context, string) error) error {
+	return r.renderAtEdgeWithOptions(ctx, slot, attachmentCount, true, show)
+}
+
+func (r *Runner) renderAtEdgeWithOptions(ctx context.Context, slot string, attachmentCount int, recovery bool, show func(context.Context, string) error) error {
+	if r.binding.Generation <= 0 || r.binding.TabID <= 0 || r.binding.WindowID <= 0 || (!recovery && r.binding.ConvID != "") {
 		return edgeFailure()
+	}
+	if show == nil {
+		show = showWorkerEdge
 	}
 	var nonce [16]byte
 	rand.Read(nonce[:])
@@ -69,7 +80,11 @@ func (r *Runner) renderAtEdge(ctx context.Context, slot string, attachmentCount 
 	}
 	call := func(ctx context.Context, phase string) (receipt, error) {
 		var v receipt
-		raw, err := r.callWorker(ctx, "worker.edgeRender", map[string]any{"slot": slot, "marker": marker, "phase": phase, "attachmentCount": attachmentCount})
+		params := map[string]any{"slot": slot, "marker": marker, "phase": phase, "attachmentCount": attachmentCount}
+		if recovery {
+			params["recovery"] = true
+		}
+		raw, err := r.callWorkerWithTimeout(ctx, rpcTimeoutOrDefault(r.edgeRPCTimeout, DefaultEdgeRPCTimeout), "worker.edgeRender", params)
 		if err != nil {
 			return v, err
 		}
@@ -83,7 +98,7 @@ func (r *Runner) renderAtEdge(ctx context.Context, slot string, attachmentCount 
 		return err
 	}
 	if !start.Armed {
-		if start.Ready && attachmentCount == 0 {
+		if start.Ready && attachmentCount == 0 && !recovery {
 			return nil
 		}
 		return edgeFailure()

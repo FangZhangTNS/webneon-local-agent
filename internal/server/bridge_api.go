@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,25 @@ import (
 )
 
 var ephemeralActorSeq atomic.Uint64
+
+// DefaultBridgeJobTimeout bounds jobs that omit --budget/--deadline-unix-ms so a stalled run
+// cannot stay running indefinitely without notifying callers. Override via WLA_DEFAULT_JOB_TIMEOUT_SEC (0 disables).
+const DefaultBridgeJobTimeout = 20 * time.Minute
+
+func defaultBridgeJobTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("WLA_DEFAULT_JOB_TIMEOUT_SEC"))
+	if raw == "" {
+		return DefaultBridgeJobTimeout
+	}
+	sec, err := strconv.Atoi(raw)
+	if err != nil {
+		return DefaultBridgeJobTimeout
+	}
+	if sec <= 0 {
+		return 0
+	}
+	return time.Duration(sec) * time.Second
+}
 
 type bridgeRunRequest struct {
 	BudgetMs        int64    `json:"budgetMs,omitempty"`
@@ -109,6 +129,12 @@ func (s *Server) executeBridgeRunRequest(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	deadline := bridgeDeadline(req.DeadlineUnixMs)
+	runDeadline := deadline
+	if runDeadline.IsZero() {
+		if fallback := defaultBridgeJobTimeout(); fallback > 0 {
+			runDeadline = time.Now().Add(fallback)
+		}
+	}
 	parent := r.Context()
 	if req.Async {
 		parent = s.httpCtx
@@ -119,7 +145,7 @@ func (s *Server) executeBridgeRunRequest(w http.ResponseWriter, r *http.Request,
 	if req.NonInteractive {
 		parent = approval.WithNonInteractive(parent)
 	}
-	ctx, cancel := bridgeContext(parent, deadline)
+	ctx, cancel := bridgeContext(parent, runDeadline)
 	handedOff := false
 	defer func() {
 		if !handedOff {

@@ -28,6 +28,12 @@ const (
 	DefaultMaxTurns          = 15
 	HardMaxTurns             = 40
 	DefaultTurnTimeout       = 10 * time.Minute
+	DefaultOpenRPCTimeout    = 45 * time.Second
+	DefaultPrepareRPCTimeout = 90 * time.Second
+	DefaultEdgeRPCTimeout    = 15 * time.Second
+	DefaultSendRPCTimeout    = 60 * time.Second
+	DefaultPollRPCTimeout    = 20 * time.Second
+	DefaultNoResponseTimeout = 90 * time.Second
 	DefaultSilentStableAfter = 18 * time.Second
 	DefaultPollDiagInterval  = 15 * time.Second
 	DefaultTurnPacingMin     = 1500 * time.Millisecond
@@ -260,16 +266,40 @@ type RunResult struct {
 
 // Runner drives the WebLLM Neon Bridge v2 loop directly in Go via ExtCaller.
 type Runner struct {
-	ext               ExtCaller
-	ws                *Workspace
-	hooks             RoomHooks
-	silentStableAfter time.Duration
-	pollDiagInterval  time.Duration
-	binding           workerBinding
-	quillStart        bool
-	clearFreshDraft   bool
-	lastBoundReply    replySample
-	phase             func(phase, detail string)
+	ext                ExtCaller
+	ws                 *Workspace
+	hooks              RoomHooks
+	silentStableAfter  time.Duration
+	pollDiagInterval   time.Duration
+	noResponseTimeout  time.Duration
+	openRPCTimeout     time.Duration
+	prepareRPCTimeout  time.Duration
+	edgeRPCTimeout     time.Duration
+	sendRPCTimeout     time.Duration
+	pollRPCTimeout     time.Duration
+	binding            workerBinding
+	quillStart         bool
+	clearFreshDraft    bool
+	pendingAttachments int
+	edgeShow           func(context.Context, string) error
+	lastBoundReply     replySample
+	phase              func(phase, detail string)
+}
+
+func (r *Runner) callWorkerWithTimeout(ctx context.Context, timeout time.Duration, method string, params map[string]any) (json.RawMessage, error) {
+	if timeout <= 0 {
+		return r.callWorker(ctx, method, params)
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.callWorker(rpcCtx, method, params)
+}
+
+func rpcTimeoutOrDefault(override, fallback time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	return fallback
 }
 
 // NewRunner creates a Bridge v2 runner rooted at ws.
@@ -297,7 +327,7 @@ func (r *Runner) openAndPrepareWorker(ctx context.Context, slot, geminiURL strin
 	r.quillStart = false
 	var retired workerBinding
 	for attempt := 0; attempt < 2; attempt++ {
-		openRes, err := r.callWorker(ctx, "worker.open", map[string]any{
+		openRes, err := r.callWorkerWithTimeout(ctx, rpcTimeoutOrDefault(r.openRPCTimeout, DefaultOpenRPCTimeout), "worker.open", map[string]any{
 			"slot":        slot,
 			"url":         geminiURL,
 			"windowState": "minimized",
@@ -344,12 +374,12 @@ func (r *Runner) openAndPrepareWorker(ctx context.Context, slot, geminiURL strin
 		}
 		prepParams := map[string]any{
 			"slot":        slot,
-			"maxAttempts": 18,
+			"maxAttempts": 36,
 		}
 		if r.clearFreshDraft {
 			prepParams["clearFreshDraft"] = true
 		}
-		prepRaw, err := r.callWorker(ctx, "worker.prepareNeon", prepParams)
+		prepRaw, err := r.callWorkerWithTimeout(ctx, rpcTimeoutOrDefault(r.prepareRPCTimeout, DefaultPrepareRPCTimeout), "worker.prepareNeon", prepParams)
 		if err != nil {
 			if attempt == 0 && isRecoverableWorkerError(err) && rpcCode(err) == "EXT_RPC_ERROR" {
 				retired = r.binding
@@ -357,7 +387,7 @@ func (r *Runner) openAndPrepareWorker(ctx context.Context, slot, geminiURL strin
 					return &extbridge.RPCError{Code: "SLOT_CHANGED", Message: "original page identity is unverified"}
 				}
 				r.log("stderr", "worker.prepareNeon: browser error page; replacing worker once")
-				closed, closeErr := r.callWorker(ctx, "worker.close", map[string]any{"slot": slot})
+				closed, closeErr := r.callWorkerWithTimeout(ctx, 10*time.Second, "worker.close", map[string]any{"slot": slot})
 				if closeErr != nil {
 					return fmt.Errorf("worker.close: %w", closeErr)
 				}
@@ -782,9 +812,13 @@ func (r *Runner) sendAndWaitWithDelta(
 	r.report("generate", "waiting for current response")
 	lastDelta := ""
 	consecutivePollErrors := 0
+	noResponseTimeout := r.noResponseTimeout
+	if noResponseTimeout <= 0 && turnTimeout >= 2*time.Minute {
+		noResponseTimeout = DefaultNoResponseTimeout
+	}
 	var lastDiagAt time.Time
 	var stable replySample
-	var stableSince, firstReply time.Time
+	var stableSince, firstReply, idleNoResponseSince time.Time
 	for budgetErr(turnCtx) == nil {
 		if waitHumanPacing(turnCtx, pollInterval, pollInterval) != nil {
 			break
@@ -795,6 +829,7 @@ func (r *Runner) sendAndWaitWithDelta(
 		}
 		if pollErr != nil {
 			stableSince = time.Time{}
+			idleNoResponseSince = time.Time{}
 			consecutivePollErrors++
 			if !canResumePoll(pollErr, r.binding) || consecutivePollErrors >= 5 {
 				return "", r.binding.ConvID, fmt.Errorf("worker.poll: %w", pollErr)
@@ -818,8 +853,18 @@ func (r *Runner) sendAndWaitWithDelta(
 		}
 		if !current {
 			stableSince = time.Time{}
+			if st.busy() {
+				idleNoResponseSince = time.Time{}
+			} else if noResponseTimeout > 0 {
+				if idleNoResponseSince.IsZero() {
+					idleNoResponseSince = now
+				} else if now.Sub(idleNoResponseSince) >= noResponseTimeout {
+					return "", r.binding.ConvID, fmt.Errorf("WEBLLM_TIMEOUT: no generation activity or response observed for %s", noResponseTimeout.Round(time.Second))
+				}
+			}
 			continue
 		}
+		idleNoResponseSince = time.Time{}
 		if firstReply.IsZero() {
 			firstReply = now
 			r.report("first_reply", fmt.Sprintf("firstReplyMs=%d", now.Sub(start).Milliseconds()))

@@ -989,6 +989,40 @@
     return Boolean(aliases && aliases.includes(b));
   }
 
+  function matchesTruncatedName(raw, name, expectedStem) {
+    const s = String(raw || "").trim();
+    if (!s || !name) return false;
+    const candidates = [s];
+    const stripped = previewName(s);
+    if (stripped && stripped !== s) candidates.push(stripped);
+    for (const c of candidates) {
+      const mid = c.match(/^(.+?)(?:\.{3}|\u2026)(.+)$/);
+      if (mid) {
+        const prefix = mid[1].trim();
+        const suffix = mid[2].trim();
+        if (prefix.length >= 4 && suffix.length >= 2 && prefix.length + suffix.length >= 8) {
+          if ((expectedStem && expectedStem.startsWith(prefix) && expectedStem.endsWith(suffix)) ||
+              (name.startsWith(prefix) && name.endsWith(suffix))) {
+            return true;
+          }
+        }
+        continue;
+      }
+      const end = c.match(/^(.+?)(?:\.{3}|\u2026)$/);
+      if (end) {
+        const prefix = end[1].trim();
+        if (prefix.length >= 6 && ((expectedStem && expectedStem.startsWith(prefix)) || name.startsWith(prefix))) {
+          return true;
+        }
+        continue;
+      }
+      if (expectedStem && c.length >= 12 && expectedStem.length > c.length && expectedStem.startsWith(c)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function matchesPreview(node, name) {
     if (!name) return false;
     const dot = name.lastIndexOf('.');
@@ -1004,25 +1038,43 @@
     const isSingleCard =
       node.matches('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip') &&
       !node.querySelector('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip');
+    const hasMatchingExt =
+      Boolean(ext && extMatches(ext, expectedExt)) ||
+      labels.some(label => extMatches(label, expectedExt));
+    const hasConflictingExt =
+      Boolean(ext && !extMatches(ext, expectedExt)) ||
+      labels.some((label) => {
+        const low = label.toLowerCase();
+        if (expectedStem && low.startsWith(expectedStem.toLowerCase() + ".")) {
+          return !extMatches(low.slice(expectedStem.length + 1), expectedExt);
+        }
+        return KNOWN_EXT_TOKENS.has(low) && !extMatches(low, expectedExt);
+      });
     if (dot > 0 && isSingleCard && labels.includes(expectedStem)) {
-      if (labels.some(label => extMatches(label, expectedExt))) return true;
+      if (hasMatchingExt) return true;
       // Some Gemini file cards (e.g. .md) omit the raw extension token and show only stem + action label.
       // Accept an exact stem match only when no conflicting extension token is present and the stem is unique.
-      const hasConflictingExt =
-        (ext && !extMatches(ext, expectedExt)) ||
-        labels.some((label) => {
-          const low = label.toLowerCase();
-          if (low.startsWith(expectedStem.toLowerCase() + ".")) {
-            return !extMatches(low.slice(expectedStem.length + 1), expectedExt);
-          }
-          return KNOWN_EXT_TOKENS.has(low) && !extMatches(low, expectedExt);
-        });
       const sharedStemInUploads = [...uploads.keys()].some((k) => {
         if (k === name) return false;
         const kd = k.lastIndexOf('.');
         return kd > 0 && k.slice(0, kd) === expectedStem;
       });
       if (!hasConflictingExt && !sharedStemInUploads) return true;
+    }
+    if (dot > 0 && isSingleCard && !hasConflictingExt && (hasMatchingExt || !ext)) {
+      const candidateLabels = stem ? [stem, ...labels] : labels;
+      const matchedLabel = candidateLabels.find((label) => matchesTruncatedName(label, name, expectedStem));
+      if (matchedLabel) {
+        const ambiguousInUploads = [...uploads.keys()].some((k) => {
+          if (k === name) return false;
+          const kd = k.lastIndexOf('.');
+          const kStem = kd > 0 ? k.slice(0, kd) : "";
+          const kExt = kd > 0 ? k.slice(kd + 1).toLowerCase() : "";
+          const kExtOk = !hasMatchingExt || extMatches(expectedExt, kExt) || (ext && extMatches(ext, kExt));
+          return kExtOk && matchesTruncatedName(matchedLabel, k, kStem);
+        });
+        if (!ambiguousInUploads) return true;
+      }
     }
     const title = node.querySelector('.title, .file-name, .file-name-lr, [data-test-id="file-name"]');
     if (title && [title.getAttribute('title'), title.textContent?.trim()].includes(name)) return true;
@@ -3287,15 +3339,22 @@
     for (const card of cards) {
       const parts = previewLabels(card);
       const names = new Set();
+      const matchedUploads = [];
       for (const name of uploads.keys()) {
         if (!matchesPreview(card, name)) continue;
         names.add(name);
         const dot = name.lastIndexOf('.');
+        const stem = dot > 0 ? name.slice(0, dot) : "";
         if (dot > 0) {
-          names.add(name.slice(0, dot));
+          names.add(stem);
         }
+        matchedUploads.push([name, stem]);
       }
-      labels.push(...parts.filter(s => !names.has(s) && !names.has(previewName(s))));
+      labels.push(...parts.filter(s =>
+        !names.has(s) &&
+        !names.has(previewName(s)) &&
+        !matchedUploads.some(([name, stem]) => matchesTruncatedName(s, name, stem))
+      ));
     }
     const loading = labels.some((s) => /^(?:(?:loading|uploading|processing|preparing|scanning)(?:\s+(?:attachment|image|audio|file)s?)?\b|(?:\u6587\u4ef6|\u9644\u4ef6)?(?:\u6b63\u5728(?:\u52a0\u8f7d|\u4e0a\u4f20|\u5904\u7406|\u51c6\u5907|\u626b\u63cf)|(?:\u52a0\u8f7d|\u5904\u7406|\u4e0a\u4f20)\u4e2d))/i.test(s) && !/\.[a-z0-9]{1,8}$/i.test(s)) ||
       C.queryAllDeep(root, 'mat-progress-spinner, mat-progress-bar, [role="progressbar"], [aria-busy="true"], [data-state="processing"], [data-state="uploading"]').some(visible);
@@ -3554,15 +3613,18 @@
     box.addEventListener("input", observed, true);
     try {
     if (reuseSelfDraft) {
-      // Reloaded Quill restores saved draft text synchronously into DOM, but Angular's submit
-      // state can stay out of sync unless a real collapsed caret edit touches Quill's model.
+      // Touch Quill's model at the end of the retained draft only when the probe space
+      // actually enters the editor; never run an unconditional delete that could strip a char.
       const sel = win.getSelection?.();
       if (box.isContentEditable && sel && d.activeElement === box && typeof d.execCommand === 'function') {
         sel.selectAllChildren(box);
         sel.collapseToEnd();
+        const beforeTouchLen = normalizeLines(getBoxText(box)).length;
         try {
           d.execCommand("insertText", false, " ");
-          d.execCommand("delete", false, null);
+          if (normalizeLines(getBoxText(box)).length > beforeTouchLen) {
+            d.execCommand("delete", false, null);
+          }
         } catch (_) {}
       }
       notifyInput(box);
@@ -3576,6 +3638,16 @@
         // Quill can render an asynchronous paste without emitting an editor input event.
         // Use a single browser edit when the caret is provably inside the empty Quill editor.
         const selection = box.isContentEditable && box.matches('.ql-editor') ? win.getSelection?.() : null;
+        if (selection && d.activeElement === box && !getBoxText(box) &&
+            typeof selection.selectAllChildren === 'function' && typeof selection.collapseToEnd === 'function' &&
+            (!selection.anchorNode || !selection.focusNode ||
+              selection.anchorNode.isConnected === false || selection.focusNode.isConnected === false ||
+              (box.contains(selection.anchorNode) && box.contains(selection.focusNode) && !selection.isCollapsed))) {
+          try {
+            selection.selectAllChildren(box);
+            selection.collapseToEnd();
+          } catch (_) {}
+        }
         const nativeQuill = Boolean(selection?.isCollapsed && d.activeElement === box &&
           box.contains(selection.anchorNode) && box.contains(selection.focusNode) && !getBoxText(box) &&
           typeof d.execCommand === 'function');
@@ -3989,7 +4061,7 @@
   }
 
   let edgeSession = null;
-  function edgeRender(phase, marker, needsViewport = false, names = []) {
+  function edgeRender(phase, marker, needsViewport = false, names = [], recovery = false) {
     const d = getDoc(), w = getWin();
     const previous = edgeSession;
     if (phase === 'finish') {
@@ -3999,8 +4071,9 @@
     const box = findTextbox(d);
     const zeroStartup = phase === 'arm' && needsViewport && w.innerWidth === 0 && w.innerHeight === 0 && d.visibilityState === 'visible';
     const visibleDialogs = [...d.querySelectorAll(DIALOG)].filter(el => getContracts().isVisibleEl(el));
-    if ((!zeroStartup && d.visibilityState !== 'hidden') || d.hasFocus?.() || d.readyState !== 'complete' || currentTurn ||
-        queryUserQueries(d).length || queryModelResponses(d).length || needsHumanVerification(d)) return {code:'WORKER_PAGE_CHANGED'};
+    if ((!zeroStartup && d.visibilityState !== 'hidden') || d.hasFocus?.() || d.readyState !== 'complete' ||
+        (!recovery && (currentTurn || queryUserQueries(d).length || queryModelResponses(d).length)) ||
+        (recovery && currentTurn && !currentTurn.user) || needsHumanVerification(d)) return {code:'WORKER_PAGE_CHANGED'};
     if (visibleDialogs.length) {
       const noticeBtn = keepInMindButton(d);
       if (noticeBtn && visibleDialogs.every(el => el.contains(noticeBtn))) {
@@ -4008,11 +4081,11 @@
       }
       return {code:'WORKER_PAGE_CHANGED'};
     }
-    if (box && hasProtectedDraft(box)) return {code:'EDITOR_DRAFT_RETAINED'};
+    if (!recovery && box && hasProtectedDraft(box)) return {code:'EDITOR_DRAFT_RETAINED'};
     const verified = verifyUploads(names);
     if (!verified.ok) return {code:verified.code};
     const cards = names.length ? uploadSnapshot(d).cards : [];
-    if (!needsViewport && (!box?.matches('.ql-editor') || !box.isContentEditable || !sendGate(null,true).ok)) {
+    if (!needsViewport && (!box?.matches('.ql-editor') || !box.isContentEditable || !sendGate(null, !recovery).ok)) {
       return {code:'EDITOR_CHANGED'};
     }
     const paint = renderTiming(d);
@@ -4023,7 +4096,7 @@
         (!needsViewport || (w.innerWidth > 0 && w.innerHeight > 0));
       return {ready, frame:previous.frame, contentMs:paint?.contentMs, timelineMs:paint?.timelineMs};
     }
-    if (!names.length && paint?.contentMs > 0 && paint.timelineMs > 0 && w.innerWidth > 0 && w.innerHeight > 0) return {ready:true};
+    if (!recovery && !names.length && paint?.contentMs > 0 && paint.timelineMs > 0 && w.innerWidth > 0 && w.innerHeight > 0) return {ready:true};
     const title = d.title, tag = 'WLA-' + marker;
     const session = {marker,box,cards,frame:false,release(){
       if (edgeSession !== session) return;
