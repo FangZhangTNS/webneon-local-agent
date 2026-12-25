@@ -2047,3 +2047,57 @@ test("worker.open enforces maxConcurrentPerAccount per authUser and auto-evicts 
   assert.ok(st.slots["u1-4"], "new slot u1-4 must be tracked");
   assert.equal(Object.keys(st.slots).length, 8, "both accounts retain 4 active slots each");
 });
+
+test("worker.prepareNeon clears persisted stale draft once on fresh /app tab when clearFreshDraft=true, and still refuses on existing conv", async () => {
+  for (const hasConv of [false, true]) {
+    let draftCleared = false;
+    let prepCalls = 0;
+    const bg = createChromeBgEnv({
+      wsConnects: false,
+      tabUrl: hasConv ? "https://gemini.google.com/u/1/app/abc12345678" : "https://gemini.google.com/u/1/app",
+      sessionData: {
+        workerWindowIds: [10],
+        slots: {
+          freshSlot: {
+            tabId: 101,
+            windowId: 10,
+            authUser: 1,
+            chatId: hasConv ? "abc12345678" : "",
+            ownsWindow: true,
+            createdAt: 1,
+          },
+        },
+      },
+    });
+    bg.bgCtx.silentContractProbe = async () => {};
+    bg.bgCtx.sleep = async () => {};
+    bg.bgCtx.execAdapter = async (_tabId, method) => {
+      if (method === "prepareNeon") {
+        prepCalls++;
+        if (!draftCleared) return { errorCode: "EDITOR_DRAFT_RETAINED" };
+        return { isTaskMode: true, isNeon: true, mode: "Neon", layout: "input-v2" };
+      }
+      if (method === "inspectWorkerTab") {
+        return { chatId: hasConv ? "abc12345678" : "", userCount: hasConv ? 1 : 0, respCount: hasConv ? 1 : 0, captcha: false };
+      }
+      if (method === "clearDraft") {
+        draftCleared = true;
+        return { cleared: true, beforeLen: 80, afterLen: 0 };
+      }
+      return {};
+    };
+
+    if (hasConv) {
+      await assert.rejects(
+        () => bg.bgCtx.dispatchRPC("worker.prepareNeon", { slot: "freshSlot", clearFreshDraft: true }),
+        (err) => err && err.code === "EDITOR_DRAFT_RETAINED"
+      );
+      assert.equal(draftCleared, false);
+    } else {
+      const res = await bg.bgCtx.dispatchRPC("worker.prepareNeon", { slot: "freshSlot", clearFreshDraft: true });
+      assert.equal(res.ready, true);
+      assert.equal(draftCleared, true);
+      assert.equal(prepCalls, 2);
+    }
+  }
+});

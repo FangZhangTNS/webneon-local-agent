@@ -289,6 +289,7 @@ func New(prefs *state.Prefs, token string, hooks Hooks, opts ...Options) (*Serve
 	mux.HandleFunc("/api/accounts/webllm/bind", s.withAuth(s.handleAccountPoolBind))
 	mux.HandleFunc("/api/accounts/webllm/release", s.withAuth(s.handleAccountPoolRelease))
 	mux.HandleFunc("/api/accounts/webllm/clear-cooldown", s.withAuth(s.handleAccountPoolClearCooldown))
+	mux.HandleFunc("/api/accounts/webllm/clear-draft", s.withAuth(s.handleAccountPoolClearDraft))
 	mux.HandleFunc("/api/accounts/webllm/", s.withAuth(s.handleAccountPoolItem))
 
 	// Direct 1v1 WebLLM sessions

@@ -2770,6 +2770,8 @@ async function runRPC(method, params) {
       let last = {};
       let reloads = 0;
       let readyChecks = 0;
+      let clearedFreshDraft = false;
+      const allowClearFreshDraft = Boolean(params.clearFreshDraft) && !info.chatId;
       for (let i = 0; i < maxAttempts; i++) {
         let st;
         try {
@@ -2793,6 +2795,17 @@ async function runRPC(method, params) {
         }
 
         last = st;
+        if (st.errorCode === 'EDITOR_DRAFT_RETAINED' && allowClearFreshDraft && !clearedFreshDraft) {
+          const snap = await withActiveWorker(slot, info, params, () => execAdapter(info.tabId, "inspectWorkerTab", [])).catch(() => null);
+          if (snap && !snap.chatId && Number(snap.userCount || 0) === 0 && Number(snap.respCount || 0) === 0 && !snap.captcha) {
+            clearedFreshDraft = true;
+            const cleared = await withActiveWorker(slot, info, params, () => execAdapter(info.tabId, "clearDraft", [])).catch(() => null);
+            if (cleared?.cleared) {
+              await sleep(300);
+              continue;
+            }
+          }
+        }
         if (st.errorCode === 'EDITOR_DRAFT_RETAINED' || st.errorCode === 'EDITOR_CHANGED') {
           await updateBinding(slot, info, {draftReview: st.errorCode});
           throw makeErr(st.errorCode, 'editor requires review before preparation');
@@ -2819,6 +2832,11 @@ async function runRPC(method, params) {
         }
         if (st.quillPending) {
           readyChecks = 0;
+          if (i === 8 && reloads < 1 && !info.uploadCount) {
+            reloads++;
+            await reload();
+            continue;
+          }
           await sleep(500);
           continue;
         }

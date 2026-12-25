@@ -174,6 +174,9 @@ func (s *Server) reportWebLLMAccountOutcome(slot, accountID string, runErr error
 		case protocol.AccountActionCooldown:
 			pool.MarkCooldown(accountID, de.Code+": "+runErr.Error(), 0)
 			return
+		case protocol.AccountActionShortCooldown:
+			pool.MarkCooldown(accountID, de.Code+": "+runErr.Error(), 2)
+			return
 		}
 	}
 }
@@ -232,6 +235,7 @@ func (s *Server) registerAccountPoolRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/accounts/webllm/bind", s.withAuth(s.handleAccountPoolBind))
 	mux.HandleFunc("/api/accounts/webllm/release", s.withAuth(s.handleAccountPoolRelease))
 	mux.HandleFunc("/api/accounts/webllm/clear-cooldown", s.withAuth(s.handleAccountPoolClearCooldown))
+	mux.HandleFunc("/api/accounts/webllm/clear-draft", s.withAuth(s.handleAccountPoolClearDraft))
 }
 
 func writeAccountPoolErr(w http.ResponseWriter, err error) {
@@ -864,5 +868,102 @@ func (s *Server) handleAccountPoolClearCooldown(w http.ResponseWriter, r *http.R
 	writeOK(w, map[string]any{
 		"cleared":  cleared,
 		"snapshot": s.accountPoolSnapshot(),
+	})
+}
+
+func (s *Server) handleAccountPoolClearDraft(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountID string `json:"accountId"`
+	}
+	if !readPost(w, r, &req, 32<<10) {
+		return
+	}
+	accountID := strings.TrimSpace(req.AccountID)
+	if accountID == "" {
+		writeErr(w, http.StatusBadRequest, "INVALID_ARGS", "accountId is required")
+		return
+	}
+	acct, ok := s.resolveAccountPool().Get(accountID)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "ACCOUNT_NOT_FOUND", fmt.Sprintf("account %q not found", accountID))
+		return
+	}
+	br := s.resolveAccountExtBridge()
+	if br == nil {
+		writeErr(w, http.StatusServiceUnavailable, "EXT_NOT_CONNECTED", "WebNeon Chrome extension is not connected")
+		return
+	}
+	profID := nonEmptyStr(acct.ProfileID, "default")
+	if !isProfileConnected(br, profID) && profID != "default" {
+		s.ensureProfileConnected(r.Context(), profID)
+	}
+	if !isProfileConnected(br, profID) {
+		writeErr(w, http.StatusServiceUnavailable, "EXT_PROFILE_NOT_CONNECTED", fmt.Sprintf("profile %q is offline", profID))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	clearedSlots := 0
+	closedSlots := 0
+	if pingRaw, err := callExtWithProfile(ctx, br, profID, "ping", map[string]any{}); err == nil {
+		var pingResp struct {
+			Slots map[string]struct {
+				AuthUser    int    `json:"authUser"`
+				Generation  int64  `json:"generation"`
+				DraftReview string `json:"draftReview"`
+			} `json:"slots"`
+		}
+		if json.Unmarshal(pingRaw, &pingResp) == nil {
+			for slotName, info := range pingResp.Slots {
+				if info.AuthUser != acct.AuthUser {
+					continue
+				}
+				if info.DraftReview == "EDITOR_DRAFT_RETAINED" || info.DraftReview == "EDITOR_CHANGED" {
+					if _, err := callExtWithProfile(ctx, br, profID, "worker.clearDraft", map[string]any{"slot": slotName}); err == nil {
+						clearedSlots++
+					}
+					if _, err := callExtWithProfile(ctx, br, profID, "worker.close", map[string]any{
+						"slot":       slotName,
+						"generation": info.Generation,
+						"reviewed":   true,
+						"recycle":    false,
+					}); err == nil {
+						closedSlots++
+					}
+				}
+			}
+		}
+	}
+	// If no retained draft slot existed, open a temporary /app tab, clear the persisted draft, and close it.
+	if clearedSlots == 0 {
+		tempSlot := fmt.Sprintf("clear-draft-%s-%d", acct.ID, time.Now().UnixNano())
+		if openRaw, err := callExtWithProfile(ctx, br, profID, "worker.open", map[string]any{
+			"slot":        tempSlot,
+			"url":         protocol.GeminiURLForAuthUser(acct.AuthUser),
+			"authUser":    acct.AuthUser,
+			"windowState": "minimized",
+			"freshWorker": true,
+		}); err == nil {
+			var opened struct {
+				Generation int64 `json:"generation"`
+			}
+			_ = json.Unmarshal(openRaw, &opened)
+			if _, err := callExtWithProfile(ctx, br, profID, "worker.clearDraft", map[string]any{"slot": tempSlot}); err == nil {
+				clearedSlots++
+			}
+			_, _ = callExtWithProfile(ctx, br, profID, "worker.close", map[string]any{
+				"slot":       tempSlot,
+				"generation": opened.Generation,
+				"reviewed":   true,
+				"recycle":    false,
+			})
+		}
+	}
+	writeOK(w, map[string]any{
+		"accountId":    acct.ID,
+		"profileId":    profID,
+		"clearedSlots": clearedSlots,
+		"closedSlots":  closedSlots,
+		"snapshot":     s.accountPoolSnapshot(),
 	})
 }

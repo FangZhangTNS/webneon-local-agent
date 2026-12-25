@@ -290,3 +290,28 @@ func TestCollectChromeProfilesDoesNotShadowRealChromeProfileWithIsolatedDir(t *t
 		t.Fatalf("expected real Chrome profile 'Profile 16' to win over isolated dir, got %+v", found)
 	}
 }
+
+func TestTaskNotReadyAppliesShortCooldown(t *testing.T) {
+	s, err := New(nil, "", Hooks{}, Options{ListenAddr: "127.0.0.1:0", DataDir: t.TempDir(), ExtPort: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+
+	pool := s.resolveAccountPool()
+	u, plan, en, neon := 0, protocol.AccountPlanPro, true, true
+	_, _ = pool.Upsert(protocol.AccountUpsertRequest{ID: "acct-u0", AuthUser: &u, Plan: &plan, Enabled: &en, IsNeon: &neon})
+	_, _, _ = pool.ApplyProbeResult(protocol.AccountProbeResult{
+		AccountID: "acct-u0", AuthUser: 0, SignedIn: true, Plan: protocol.AccountPlanPro, IsNeon: true, Layout: "textbox",
+	}, false)
+
+	s.reportWebLLMAccountOutcome("slot-1", "acct-u0", fmt.Errorf("TASK_NOT_READY: worker.prepareNeon: refused to send"))
+	got, ok := pool.Get("acct-u0")
+	if !ok || got.Status != protocol.AccountStatusCooldown || got.CooldownUntil == "" {
+		t.Fatalf("expected short cooldown after TASK_NOT_READY, got %+v", got)
+	}
+	until, err := time.Parse(time.RFC3339, got.CooldownUntil)
+	if err != nil || time.Until(until) > 3*time.Minute {
+		t.Fatalf("expected short ~2m cooldown, got CooldownUntil=%q err=%v", got.CooldownUntil, err)
+	}
+}

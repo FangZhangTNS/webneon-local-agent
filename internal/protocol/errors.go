@@ -14,6 +14,7 @@ const (
 	AccountActionMarkNeedsLogin     = "mark_needs_login"
 	AccountActionMarkQuotaExhausted = "mark_quota_exhausted"
 	AccountActionCooldown           = "cooldown"
+	AccountActionShortCooldown      = "short_cooldown"
 )
 
 // DomainError is a structured, typed domain error that carries machine-readable

@@ -943,16 +943,87 @@
     return label.replace(/^(?:(?:remove|close|delete|preview)(?: (?:file|attachment))?[ :]+|(?:\u79fb\u9664|\u5220\u9664|\u5173\u95ed|\u9884\u89c8)(?:\u6587\u4ef6|\u9644\u4ef6)?[\uff1a:\s]*)/i, '').replace(/^[\u201c"「](.*)[\u201d"」]$/, '$1');
   }
 
+  const FILE_TYPE_ALIASES = Object.freeze({
+    md: ["md", "markdown", "text", "plain", "\u6587\u672c"],
+    markdown: ["markdown", "md", "text", "plain", "\u6587\u672c"],
+    txt: ["txt", "text", "plain", "\u6587\u672c"],
+    yml: ["yml", "yaml"],
+    yaml: ["yaml", "yml"],
+    jpg: ["jpg", "jpeg", "image", "\u56fe\u7247"],
+    jpeg: ["jpeg", "jpg", "image", "\u56fe\u7247"],
+    png: ["png", "image", "\u56fe\u7247"],
+    webp: ["webp", "image", "\u56fe\u7247"],
+    py: ["py", "python"],
+    js: ["js", "javascript"],
+    mjs: ["mjs", "js", "javascript"],
+    ts: ["ts", "typescript"],
+    tsx: ["tsx", "typescript"],
+    jsx: ["jsx", "javascript"],
+    sh: ["sh", "bash", "shell"],
+    json: ["json"],
+    csv: ["csv"],
+    pdf: ["pdf"],
+    doc: ["doc", "docx", "word"],
+    docx: ["docx", "doc", "word"],
+    xls: ["xls", "xlsx", "excel"],
+    xlsx: ["xlsx", "xls", "excel"],
+    ppt: ["ppt", "pptx"],
+    pptx: ["pptx", "ppt"],
+    mp3: ["mp3", "audio", "\u97f3\u9891"],
+    wav: ["wav", "audio", "\u97f3\u9891"],
+    flac: ["flac", "audio", "\u97f3\u9891"],
+    ogg: ["ogg", "audio", "\u97f3\u9891"],
+    m4a: ["m4a", "audio", "\u97f3\u9891"],
+    mid: ["mid", "midi"],
+    midi: ["midi", "mid"],
+  });
+
+  const KNOWN_EXT_TOKENS = new Set(Object.values(FILE_TYPE_ALIASES).flat());
+
+  function extMatches(rawBadge, expectedExt) {
+    const b = String(rawBadge || "").trim().toLowerCase().replace(/^\./, "");
+    const e = String(expectedExt || "").trim().toLowerCase().replace(/^\./, "");
+    if (!b || !e) return false;
+    if (b === e) return true;
+    const aliases = FILE_TYPE_ALIASES[e];
+    return Boolean(aliases && aliases.includes(b));
+  }
+
   function matchesPreview(node, name) {
     if (!name) return false;
+    const dot = name.lastIndexOf('.');
+    const expectedStem = dot > 0 ? name.slice(0, dot) : "";
+    const expectedExt = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
     const stem = node.querySelector('.file-name, .file-name-lr, [data-test-id="file-name"]')?.innerText?.trim();
     const ext = node.querySelector('.file-type, .file-type-lr, [data-test-id="file-type"]')?.innerText?.trim();
-    if (stem && ext && `${stem}.${ext.toLowerCase()}` === name) return true;
+    if (stem && ext && (
+      `${stem}.${ext.toLowerCase()}` === name ||
+      (expectedStem && stem === expectedStem && extMatches(ext, expectedExt))
+    )) return true;
     const labels = previewLabels(node);
-    const dot = name.lastIndexOf('.');
-    if (dot > 0 && node.matches('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip') &&
-        !node.querySelector('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip') &&
-        labels.includes(name.slice(0, dot)) && labels.some(label => label.toLowerCase() === name.slice(dot + 1).toLowerCase())) return true;
+    const isSingleCard =
+      node.matches('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip') &&
+      !node.querySelector('uploader-file-preview, .file-preview-chip, file-chip, attachment-chip');
+    if (dot > 0 && isSingleCard && labels.includes(expectedStem)) {
+      if (labels.some(label => extMatches(label, expectedExt))) return true;
+      // Some Gemini file cards (e.g. .md) omit the raw extension token and show only stem + action label.
+      // Accept an exact stem match only when no conflicting extension token is present and the stem is unique.
+      const hasConflictingExt =
+        (ext && !extMatches(ext, expectedExt)) ||
+        labels.some((label) => {
+          const low = label.toLowerCase();
+          if (low.startsWith(expectedStem.toLowerCase() + ".")) {
+            return !extMatches(low.slice(expectedStem.length + 1), expectedExt);
+          }
+          return KNOWN_EXT_TOKENS.has(low) && !extMatches(low, expectedExt);
+        });
+      const sharedStemInUploads = [...uploads.keys()].some((k) => {
+        if (k === name) return false;
+        const kd = k.lastIndexOf('.');
+        return kd > 0 && k.slice(0, kd) === expectedStem;
+      });
+      if (!hasConflictingExt && !sharedStemInUploads) return true;
+    }
     const title = node.querySelector('.title, .file-name, .file-name-lr, [data-test-id="file-name"]');
     if (title && [title.getAttribute('title'), title.textContent?.trim()].includes(name)) return true;
     return labels.some(label => label === name || previewName(label) === name);
@@ -2822,8 +2893,10 @@
 
   function keepInMindButton(d) {
     const C = getContracts();
+    const gotItRe = /^(?:Got it|\u77e5\u9053\u4e86|\u6211\u77e5\u9053\u4e86|\u6211\u77e5\u9053\u4e86\u3002|\u4e86\u89e3\u4e86)$/i;
+    const learnMoreRe = /^(?:Learn more|\u4e86\u89e3\u8be6\u60c5|\u77ad\u89e3\u8a73\u60c5)$/i;
     for (const btn of d.querySelectorAll('button, [role="button"]')) {
-      if (!/^(?:Got it|\u77e5\u9053\u4e86|\u6211\u77e5\u9053\u4e86|\u6211\u77e5\u9053\u4e86\u3002|\u4e86\u89e3\u4e86)$/i.test(normalizeWS(btn.innerText || btn.getAttribute("aria-label")))) continue;
+      if (!gotItRe.test(normalizeWS(btn.innerText || btn.getAttribute("aria-label")))) continue;
       if (!isClickableEl(btn) || !C.isVisibleEl(btn) || C.isInsideMessage(btn, true) ||
           btn.closest(`${OUTSIDE_CHAT}, a, [role="textbox"], [contenteditable="true"], [role="menu"]`)) continue;
       let card = btn.parentElement;
@@ -2833,7 +2906,19 @@
         if (text.length > 1200) break;
         if ((/\bKeep in mind\b/i.test(text) && /Gemini is AI and can make mistakes/i.test(text) && /Privacy Notice/i.test(text)) ||
             (/\u8bf7\u6ce8\u610f|\u8acb\u6ce8\u610f|\u8bf7\u7262\u8bb0|\u8acb\u8a18\u4f4f/.test(text) && /Gemini.*(?:\u53ef\u80fd\u4f1a\u51fa\u9519|\u53ef\u80fd\u6703\u51fa\u932f|\u53ef\u80fd\u4f1a\u72af\u9519|\u53ef\u80fd\u6703\u72af\u932f)/i.test(text) && /\u9690\u79c1\u58f0\u660e|\u96b1\u79c1\u6b0a\u8072\u660e/.test(text))) return btn;
-        if (card.matches(DIALOG)) break;
+        if (card.matches(DIALOG)) {
+          // Benign Gemini informational modal ("Got it" + optional "Learn more", no permissions/login/captcha/quota).
+          const btns = [...card.querySelectorAll('button, [role="button"]')].filter((b) => C.isVisibleEl(b));
+          const allBenignButtons = btns.length >= 1 && btns.length <= 2 && btns.every((b) => {
+            const lbl = normalizeWS(b.innerText || b.getAttribute("aria-label"));
+            return gotItRe.test(lbl) || learnMoreRe.test(lbl);
+          });
+          if (allBenignButtons && text.length <= 600 && !QUOTA_RE.test(text) &&
+              !/\b(?:sign in|log in|captcha|verify|permission|allow|agree|accept)\b|\u767b\u5f55|\u767b\u5165|\u6388\u6743|\u6743\u9650|\u6b0a\u9650|\u540c\u610f/i.test(text)) {
+            return btn;
+          }
+          break;
+        }
       }
     }
     return null;
@@ -3206,7 +3291,7 @@
         if (!matchesPreview(card, name)) continue;
         names.add(name);
         const dot = name.lastIndexOf('.');
-        if (dot > 0 && parts.some(s => s.toLowerCase() === name.slice(dot + 1).toLowerCase())) {
+        if (dot > 0) {
           names.add(name.slice(0, dot));
         }
       }
@@ -3613,7 +3698,9 @@
         mismatchAt: Array.from(expected).findIndex((c, i) => c !== actual[i]) });
     }
     if (!sendBtn) return fail("SEND_BTN_UNAVAILABLE", { method, hasBtn: Boolean(findSendBtn(d, box)), edit:lastEdit, boxLen:getBoxText(box).length });
-    const useEnter = quill && (lastEdit.nativeQuill || reuseSelfDraft) && !lastEdit.fallback && d.visibilityState === 'hidden';
+    // Reloaded selfDraft tabs already have an enabled send button; clicking it avoids
+    // Quill swallowing synthetic Enter keydown without submitting.
+    const useEnter = quill && lastEdit.nativeQuill && !reuseSelfDraft && !lastEdit.fallback && d.visibilityState === 'hidden';
     if (useEnter && reuseSelfDraft && box.isContentEditable) {
       box.focus();
       const sel = win.getSelection?.();
@@ -3911,9 +3998,16 @@
     } else if (previous || phase !== 'arm' || !/^[a-f0-9]{32}$/.test(marker)) return {code:'WORKER_BUSY'};
     const box = findTextbox(d);
     const zeroStartup = phase === 'arm' && needsViewport && w.innerWidth === 0 && w.innerHeight === 0 && d.visibilityState === 'visible';
+    const visibleDialogs = [...d.querySelectorAll(DIALOG)].filter(el => getContracts().isVisibleEl(el));
     if ((!zeroStartup && d.visibilityState !== 'hidden') || d.hasFocus?.() || d.readyState !== 'complete' || currentTurn ||
-        queryUserQueries(d).length || queryModelResponses(d).length ||
-        [...d.querySelectorAll(DIALOG)].some(el => getContracts().isVisibleEl(el)) || needsHumanVerification(d)) return {code:'WORKER_PAGE_CHANGED'};
+        queryUserQueries(d).length || queryModelResponses(d).length || needsHumanVerification(d)) return {code:'WORKER_PAGE_CHANGED'};
+    if (visibleDialogs.length) {
+      const noticeBtn = keepInMindButton(d);
+      if (noticeBtn && visibleDialogs.every(el => el.contains(noticeBtn))) {
+        return {code:'GEMINI_NOTICE_PENDING'};
+      }
+      return {code:'WORKER_PAGE_CHANGED'};
+    }
     if (box && hasProtectedDraft(box)) return {code:'EDITOR_DRAFT_RETAINED'};
     const verified = verifyUploads(names);
     if (!verified.ok) return {code:verified.code};

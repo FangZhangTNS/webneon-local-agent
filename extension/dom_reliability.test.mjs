@@ -1592,3 +1592,75 @@ test("Task Mode intermediate progress narration waits in needs_flush until final
   assert.equal(withActions.hasResponseActions, true);
   assert.equal(withActions.progressNarration, false);
 });
+
+test("uploadCheck matches .md preview cards with human-readable type badge or stem-only label without false positives", async () => {
+  for (const [labelText, expectReady] of [
+    ["MARKDOWN\nproject_proposal", true],
+    ["project_proposal\n\u79fb\u9664 project_proposal", true],
+    ["PDF\nproject_proposal", false],
+    ["project_proposal.pdf", false],
+  ]) {
+    const { adapter, area, el } = composer();
+    await adapter.uploadInject("project_proposal.md", "text/markdown", "IyBoZWxsbw==");
+    area.appendChild(el("uploader-file-preview", {}, labelText));
+    const chk = adapter.uploadCheck("project_proposal", "project_proposal.md", 0, 0);
+    assert.equal(chk.ready, expectReady, labelText);
+    assert.equal(adapter.verifyUploads(["project_proposal.md"]).ok, expectReady, labelText);
+  }
+});
+
+test("reloaded selfDraft on hidden Quill clicks send button instead of dispatching Enter", async () => {
+  const { adapter, box, send, body, el, documentObj, clicks } = composer();
+  const prompt = "x".repeat(4200);
+  box.isContentEditable = true;
+  box.className = "ql-editor";
+  box.innerText = prompt;
+  documentObj.visibilityState = "hidden";
+  let enterCount = 0;
+  box.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      enterCount++;
+      ev.preventDefault();
+    }
+  });
+  send.addEventListener("click", () => {
+    body.appendChild(el("user-query", {}, "", [el("div", { class: "query-text" }, prompt)]));
+    box.innerText = "";
+  });
+  const sent = await adapter.sendPrompt(prompt, "", "", 0, 0, [], true, true);
+  assert.equal(sent.ok, true, sent.reason);
+  assert.equal(sent.acknowledged, true);
+  assert.equal(enterCount, 0, "selfDraft must not rely on synthetic Enter in hidden Quill");
+  assert.deepEqual(clicks, ["click"]);
+});
+
+test("benign informational Got-it/Learn-more modal returns GEMINI_NOTICE_PENDING in edgeRender and is dismissible by prepareNeon", () => {
+  const { adapter, body, el, documentObj, windowObj } = composer();
+  documentObj.visibilityState = "hidden";
+  documentObj.readyState = "complete";
+  windowObj.innerWidth = 1200;
+  windowObj.innerHeight = 600;
+  let clickedGotIt = 0;
+  const learnMore = el("button", {}, "\u4e86\u89e3\u8be6\u60c5");
+  const gotIt = el("button", {}, "\u77e5\u9053\u4e86");
+  gotIt.click = () => {
+    clickedGotIt++;
+    detach(dlg);
+  };
+  const dlg = body.appendChild(el("div", { role: "dialog" }, "Gemini \u4f7f\u7528\u8bf4\u660e", [learnMore, gotIt]));
+
+  const edgeRes = adapter.edgeRender("arm", "a".repeat(32), true);
+  assert.equal(edgeRes.code, "GEMINI_NOTICE_PENDING");
+
+  const prep1 = adapter.prepareNeon(true);
+  assert.equal(prep1.errorCode, "GEMINI_NOTICE_PENDING");
+  assert.equal(prep1.clickedNotice, true);
+  assert.equal(clickedGotIt, 1);
+
+  // Permission / consent dialogs must NEVER be auto-dismissed.
+  const permDlg = body.appendChild(el("div", { role: "dialog" }, "Agree to terms and allow permission", [
+    el("button", {}, "Got it"),
+  ]));
+  assert.equal(adapter.edgeRender("arm", "b".repeat(32), true).code, "WORKER_PAGE_CHANGED");
+  detach(permDlg);
+});

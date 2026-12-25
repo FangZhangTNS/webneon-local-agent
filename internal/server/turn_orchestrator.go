@@ -53,6 +53,8 @@ func normalizeWebLLMError(err error) (normalized error) {
 		// Transient DOM hydration blip where bard-mode-switcher hasn't rendered yet:
 		// still refuse to send (never bypass Neon gate), but do NOT poison the account with isNeon=false + 30m cooldown.
 		return protocol.NewDomainError("MODE_SWITCHER_MISSING", 503, true, protocol.AccountActionNone, raw, nil)
+	case strings.Contains(low, "task_not_ready"):
+		return protocol.NewDomainError("TASK_NOT_READY", 503, true, protocol.AccountActionShortCooldown, raw, nil)
 	case strings.Contains(low, "not_neon_task_mode") || strings.Contains(low, "not_neon"):
 		return protocol.ErrNotNeon(raw)
 	case strings.Contains(low, "gemini_login_required") || strings.Contains(low, "need_login") ||
@@ -745,6 +747,7 @@ func (o *TurnOrchestrator) RunManagedBridgeTurn(
 		RestrictRoot:       opts.RestrictRoot,
 		TranscodeAudio:     opts.TranscodeAudio,
 		Steer:              steer,
+		Ephemeral:          opts.Ephemeral,
 		AllowDispatch:      opts.AllowDispatch,
 		AllowNaturalFinish: opts.AllowNatural,
 		MaxTurns:           opts.MaxTurns,

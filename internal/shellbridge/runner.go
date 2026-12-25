@@ -214,6 +214,7 @@ type RunConfig struct {
 	ProfileID           string
 	Mode                string // "ssh" (default: host Linux-style shell) | "sandbox" (workspace-only legacy JSON)
 	Steer               bool   // If true, continue inside an already-open conversation slot
+	Ephemeral           bool   // Ephemeral isolated run (fresh /app tab may clear stale persisted drafts)
 	AllowDispatch       bool
 	AllowNaturalFinish  bool   // If true, a reply with no @@SH/@@BRIDGE commands finishes the turn naturally
 	ReadOnly            bool   // Enforce read-only policy (e.g. for read-only subagents)
@@ -266,6 +267,7 @@ type Runner struct {
 	pollDiagInterval  time.Duration
 	binding           workerBinding
 	quillStart        bool
+	clearFreshDraft   bool
 	lastBoundReply    replySample
 	phase             func(phase, detail string)
 }
@@ -330,15 +332,24 @@ func (r *Runner) openAndPrepareWorker(ctx context.Context, slot, geminiURL strin
 			return &extbridge.RPCError{Code: "WORKER_WINDOW_VISIBLE", Message: "worker window must stay minimized"}
 		}
 
+		deferredEdge := false
 		if edgeSupported && openMeta.NeedsViewport {
 			if err := r.renderAtEdge(ctx, slot, 0, showWorkerEdge); err != nil {
-				return err
+				if rpcCode(err) == "GEMINI_NOTICE_PENDING" {
+					deferredEdge = true
+				} else {
+					return err
+				}
 			}
 		}
-		prepRaw, err := r.callWorker(ctx, "worker.prepareNeon", map[string]any{
+		prepParams := map[string]any{
 			"slot":        slot,
 			"maxAttempts": 18,
-		})
+		}
+		if r.clearFreshDraft {
+			prepParams["clearFreshDraft"] = true
+		}
+		prepRaw, err := r.callWorker(ctx, "worker.prepareNeon", prepParams)
 		if err != nil {
 			if attempt == 0 && isRecoverableWorkerError(err) && rpcCode(err) == "EXT_RPC_ERROR" {
 				retired = r.binding
@@ -388,7 +399,7 @@ func (r *Runner) openAndPrepareWorker(ctx context.Context, slot, geminiURL strin
 			return err
 		}
 		r.quillStart = edgeSupported && prep.QuillStart && r.binding.ConvID == ""
-		if r.quillStart {
+		if deferredEdge || r.quillStart {
 			return r.renderAtEdge(ctx, slot, 0, showWorkerEdge)
 		}
 		return nil
@@ -504,6 +515,7 @@ func (r *Runner) Run(ctx context.Context, cfg RunConfig) (RunResult, error) {
 	r.log("stdout", fmt.Sprintf("bridge start mode=%s steer=%v", mode, cfg.Steer))
 	reportPhase(0, "opening", "opening browser worker tab & verifying Neon")
 
+	r.clearFreshDraft = cfg.Ephemeral && !cfg.Steer && !strings.Contains(geminiURL, "/app/")
 	firstCtx := extbridge.WithTurn(ctx, 1)
 	if err := r.openAndPrepareWorker(firstCtx, slot, geminiURL, len(cfg.Attachments) > 0 && !cfg.Steer); err != nil {
 		return RunResult{}, err

@@ -597,6 +597,26 @@ func cmdAccounts(opts globalOpts, args []string) error {
 		})
 		return nil
 
+	case "clear-draft":
+		if err := parseArgs(fs, rest); err != nil {
+			return err
+		}
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: wla accounts clear-draft <account-id>")
+		}
+		target := strings.TrimSpace(fs.Arg(0))
+		var res map[string]any
+		if err := doJSON(http.MethodPost, "/api/accounts/webllm/clear-draft", map[string]any{
+			"accountId": target,
+		}, &res); err != nil {
+			return err
+		}
+		printResult(opts, res, func() {
+			fmt.Printf("Cleared draft for %v (clearedSlots=%v, closedSlots=%v)\n",
+				res["accountId"], res["clearedSlots"], res["closedSlots"])
+		})
+		return nil
+
 	case "clear-cooldown", "uncooldown", "reset":
 		all := fs.Bool("all", false, "clear cooldown for all accounts")
 		restoreNeon := fs.Bool("restore-neon", true, "restore isNeon=true for cleared paid account(s)")
