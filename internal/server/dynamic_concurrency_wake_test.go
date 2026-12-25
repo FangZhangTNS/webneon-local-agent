@@ -209,8 +209,11 @@ func TestAutoWakeOfflineProProfileOnDispatchAndWakeAPI(t *testing.T) {
 	// Explicit /api/accounts/webllm/wake via full server mux wakes remaining offline chrome-profile-18.
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/accounts/webllm/wake", strings.NewReader(`{"allPro":true,"timeoutSec":5}`))
-	req.Header.Set("Authorization", "Bearer "+s.Token())
-	s.httpServer.Handler.ServeHTTP(rr, req)
+	req.Host = "127.0.0.1:7543"
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	s.httpSrv.Handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("wake API failed: %d %s", rr.Code, rr.Body.String())
 	}
