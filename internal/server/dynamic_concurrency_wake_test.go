@@ -254,3 +254,39 @@ func TestSerialAccountFlagRestrictsToSingleWorkerPerAccount(t *testing.T) {
 		t.Fatalf("expected serialAccount=true to reject 2nd worker on acct-u0")
 	}
 }
+
+func TestCollectChromeProfilesDoesNotShadowRealChromeProfileWithIsolatedDir(t *testing.T) {
+	chromeRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(chromeRoot, "Profile 16"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localState := `{"profile":{"info_cache":{"Profile 16":{"name":"Pro16","user_name":"pro16@example.com"}}}}`
+	if err := os.WriteFile(filepath.Join(chromeRoot, "Local State"), []byte(localState), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, "chrome-profiles", "chrome-profile-16"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origUserData := localChromeUserDataDirFunc
+	t.Cleanup(func() { localChromeUserDataDirFunc = origUserData })
+	localChromeUserDataDirFunc = func() string { return chromeRoot }
+
+	s, err := New(nil, "", Hooks{}, Options{ListenAddr: "127.0.0.1:0", DataDir: dataDir, ExtPort: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+
+	var found *protocol.ChromeProfileInfo
+	for _, cp := range s.collectChromeProfiles() {
+		if cp.ProfileID == "chrome-profile-16" {
+			copied := cp
+			found = &copied
+			break
+		}
+	}
+	if found == nil || found.Source != "chrome" || found.ChromeProfileDir != "Profile 16" || found.Isolated {
+		t.Fatalf("expected real Chrome profile 'Profile 16' to win over isolated dir, got %+v", found)
+	}
+}

@@ -9,6 +9,7 @@ const ADAPTER_NOT_READY_SENTINEL = "__WLA_ADAPTER_NOT_READY__";
 const DEFAULT_MAX_SLOTS_PER_ACCOUNT = 4;
 const MAX_SLOTS_PER_PROFILE_CAP = 32;
 const IDLE_EPHEMERAL_EVICT_MS = 2 * 60 * 1000;
+const STALE_REVIEW_EVICT_MS = 30 * 60 * 1000;
 const PING_INTERVAL_MS = 20000;
 const WS_ACTIVITY_TIMEOUT_MS = 55000;
 const ACCOUNT_DISCOVER_DEBOUNCE_MS = 3000;
@@ -2011,13 +2012,20 @@ async function openWorkerSlotLocked(params) {
 
   const isEvictableSlot = (slotId, info) => {
     if (!info || slotId === slot) return false;
-    if (info.submitUnknown || info.draftReview || windowOps.has(info.windowId)) return false;
+    if (windowOps.has(info.windowId)) return false;
     if (getTabActiveRequestCount(info.tabId) > 0) return false;
+    const ageMs = Date.now() - Number(info.lastUsedAt || info.createdAt || 0);
+    const isEphemeralSlot = Boolean(info.ephemeral) || /-eph-/.test(slotId);
+    if (info.submitUnknown || info.draftReview) {
+      // Retain recent review-flagged tabs for inspection, but reclaim abandoned ephemeral tabs after 30m.
+      if (!(hasActiveSlotSet && !activeSlotSet.has(slotId) && isEphemeralSlot && ageMs >= STALE_REVIEW_EVICT_MS)) {
+        return false;
+      }
+    }
     if (hasActiveSlotSet) {
       return !activeSlotSet.has(slotId);
     }
-    const ageMs = Date.now() - Number(info.lastUsedAt || info.createdAt || 0);
-    return Boolean(info.ephemeral) && ageMs >= IDLE_EPHEMERAL_EVICT_MS;
+    return isEphemeralSlot && ageMs >= IDLE_EPHEMERAL_EVICT_MS;
   };
 
   const evictOldestIdleSlot = async (sameUserOnly) => {

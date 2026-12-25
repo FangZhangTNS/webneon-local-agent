@@ -455,6 +455,11 @@ func (s *Server) collectChromeProfiles() []protocol.ChromeProfileInfo {
 			if !validChromeProfileIDRe.MatchString(id) {
 				continue
 			}
+			// Never shadow a real local Chrome profile (e.g. "Profile 16" -> "chrome-profile-16")
+			// that already exists in Chrome's Local State with an empty/stale isolated directory.
+			if existing, ok := byID[id]; ok && existing.Source == "chrome" {
+				continue
+			}
 			byID[id] = &protocol.ChromeProfileInfo{
 				ProfileID:  id,
 				Source:     "isolated",
